@@ -12,7 +12,19 @@
   <img src="https://img.shields.io/badge/Platform-Android%209%20~%2017-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 9~17" />
   <img src="https://img.shields.io/badge/Language-Kotlin%202.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.0" />
   <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
-  <img src="https://img.shields.io/badge/Version-v1.4.0-0EA5E9?style=flat-square" alt="Version v1.4.0" />
+  <a href="https://github.com/xxxadministrator-beep/Auri/releases/latest">
+    <img src="https://img.shields.io/badge/Latest-v1.4.1-0EA5E9?style=flat-square" alt="Latest v1.4.1" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/xxxadministrator-beep/Auri/releases/latest/download/Auri-v1.4.1-release.apk">
+    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20%E7%82%B9%E5%87%BB%E7%9B%B4%E6%8E%A5%E4%B8%8B%E8%BD%BD%E5%AE%89%E5%8D%93%E5%AE%89%E8%A3%85%E5%8C%85-Auri%20v1.4.1%20(2.7MB)-10B981?style=for-the-badge" alt="点击直接下载安卓安装包" />
+  </a>
+  &nbsp;
+  <a href="https://github.com/xxxadministrator-beep/Auri/releases/latest">
+    <img src="https://img.shields.io/badge/%F0%9F%93%A6%20%E6%9F%A5%E7%9C%8B%E5%85%A8%E9%83%A8%E7%89%88%E6%9C%AC-Releases-2563EB?style=for-the-badge" alt="查看全部版本 Releases" />
+  </a>
 </p>
 
 ---
@@ -20,6 +32,34 @@
 **聆光（Auri）** 是一款专为 Android 平台打造的通用蓝牙耳机伴侣应用，采用 **Kotlin + Jetpack Compose** 纯原生构建，全面适配 Android 9 ～ Android 17。
 
 不挑耳机品牌、无需依赖官方 App、无广告、无后台云端追踪——只要是一副标准蓝牙耳机（Classic BR/EDR、BLE 或 LE Audio），打开就能用上媲美系统原生的开盒 3D 弹窗、实时分耳电量、全局多段调音、听力定制、声波清灰排水、护耳提醒与精美佩戴数据统计。
+
+---
+
+## 📥 下载与安装（普通用户 30 秒搞定）
+
+> 不懂代码也没关系，**不需要下载源码**，直接按下面三步下载安装包即可在手机上使用！
+
+### 第 1 步：下载安装包（二选一）
+- **最省事（点一下直接下）**：👉 [**点击这里直接下载 Auri v1.4.1 安装包（约 2.7 MB）**](https://github.com/xxxadministrator-beep/Auri/releases/latest/download/Auri-v1.4.1-release.apk)
+- **或手动找版本页**：
+  1. 点击本页面右侧（手机浏览器往下滑）的 [**Releases**](https://github.com/xxxadministrator-beep/Auri/releases/latest)；
+  2. 展开下方的 **Assets** 列表；
+  3. 点击后缀为 **`.apk`** 的文件（如 `Auri-v1.4.1-release.apk`）开始下载。
+
+### 第 2 步：安装到手机
+1. 下载完成后，在浏览器下载记录或手机「文件管理 → 下载」中找到 `Auri-v1.4.1-release.apk`，点击安装；
+2. 如果手机提示 **「允许安装来自此来源的应用」** 或 **「未经应用商店检测」**，请放心选择 **「允许 / 继续安装」**——聆光是完全开源免费的个人作品，未上架商业应用商店，因此系统会有常规提示，全部源码均公开在本仓库可查。
+
+### 第 3 步：首次打开的 3 个小设置（约 10 秒）
+1. **允许「附近设备（蓝牙）」**：用来读取耳机连接状态与分耳电量；
+2. **开启「悬浮窗权限」**：让耳机开盖/开机时，直接能在手机桌面弹出 3D 电量卡片；
+3. **（可选）点击首页左上角天气授予「定位权限」**：用于显示你当前位置的精准天气，以及在查找耳机时记录最后佩戴地图位置；
+4. **（可选，强烈推荐）开启「后台无限制」**：在软件右上角设置中一键直达系统电池设置并设为「允许后台运行 / 无限制」，避免手机锁屏后后台被杀导致开盖不弹窗。
+
+### ❓ 下载安装常见问题
+- **支持什么手机和耳机？** 支持 **Android 9 ～ Android 17** 手机，**不限品牌**，任意标准蓝牙耳机均可使用（暂不支持 iPhone）。
+- **提示「网络慢 / 打不开下载链接」怎么办？** GitHub 服务器在海外，若手机微信/QQ 内置浏览器无法下载，请点右上角 **「在系统浏览器中打开」** 重试，或切换移动数据 / Wi-Fi 后再下。
+- **以后出新版本怎么更新？** 直接下载最新版本的 `Auri-vX.X.X-release.apk` 覆盖安装即可，你之前的佩戴统计记录和自定义壁纸会自动保留。
 
 ---
 
@@ -73,7 +113,7 @@
 
 ---
 
-## 本地编译运行
+## 开发者本地编译运行（普通用户请看上方「下载与安装」）
 
 1. 安装 **Android Studio**（建议配置 **JDK 17** 作为 Gradle JDK）。
 2. 克隆本仓库并打开项目目录：
