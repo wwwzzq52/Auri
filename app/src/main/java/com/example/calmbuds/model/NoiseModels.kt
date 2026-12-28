@@ -1,0 +1,245 @@
+package com.example.calmbuds.model
+
+/**
+ * Environmental noise level buckets classified with hysteresis.
+ */
+enum class NoiseScene(val label: String) {
+    QUIET("安静"),
+    COMMUTE("通勤"),
+    LOUD("嘈杂")
+}
+
+/**
+ * Input microphone source for Phase 3 speech denoising.
+ */
+enum class MicSource(val label: String) {
+    PHONE("手机麦克风"),
+    BLUETOOTH_SCO("蓝牙耳机麦克风")
+}
+
+/**
+ * Source of the displayed Bluetooth headset battery reading.
+ */
+enum class BatterySource(val label: String) {
+    GATT("GATT 0x180F"),
+    BLE_ADV("BLE 广播独立解析"),
+    HFP_VENDOR("HFP 厂商协议"),
+    SYSTEM_BROADCAST("系统广播"),
+    REFLECTION("系统接口"),
+    UNAVAILABLE("未上报")
+}
+
+/**
+ * Hardware Active Noise Cancellation / Transparency mode for supported headsets.
+ */
+enum class AncMode(val label: String) {
+    ANC("降噪"),
+    OFF("关闭"),
+    TRANSPARENCY("通透")
+}
+
+data class AncUiState(
+    val isSupported: Boolean = false,
+    val protocolName: String = "",
+    val currentMode: AncMode = AncMode.OFF,
+    val isSwitching: Boolean = false,
+    val statusNote: String = ""
+)
+
+/**
+ * Real Bluetooth headset connection & battery snapshot (including L/R/Case split support).
+ */
+data class HeadsetInfo(
+    val hasPermission: Boolean = false,
+    val isBluetoothEnabled: Boolean = false,
+    val isConnected: Boolean = false,
+    val deviceName: String? = null,
+    val deviceAddress: String? = null,
+    val profiles: List<String> = emptyList(),
+    val audioRoute: String? = null,
+    val batteryPercent: Int? = null,
+    val leftBatteryPercent: Int? = null,
+    val rightBatteryPercent: Int? = null,
+    val caseBatteryPercent: Int? = null,
+    val leftCharging: Boolean? = null,
+    val rightCharging: Boolean? = null,
+    val caseCharging: Boolean? = null,
+    val isSplitBatteryIndependent: Boolean = false,
+    val batterySource: BatterySource = BatterySource.UNAVAILABLE,
+    val lastUpdatedMillis: Long = 0L,
+    val statusNote: String = "未检测"
+) {
+    val displayLeftBattery: Int? get() = leftBatteryPercent ?: batteryPercent
+    val displayRightBattery: Int? get() = rightBatteryPercent ?: batteryPercent
+}
+
+/**
+ * Software speech denoiser aggressiveness presets.
+ */
+enum class DenoiseStrength(val label: String) {
+    LIGHT("轻度"),
+    STANDARD("标准"),
+    STRONG("强力")
+}
+
+/**
+ * A/B playback track selector for instant comparison.
+ */
+enum class SpeechTrackMode(val label: String) {
+    ORIGINAL("原声 A"),
+    DENOISED("降噪后 B")
+}
+
+/**
+ * 5-band Equalizer presets matching the reference UI (60Hz / 250Hz / 1kHz / 4kHz / 12kHz).
+ */
+enum class EqPreset(val label: String, val gainsDb: List<Float>) {
+    DEFAULT("默认", listOf(0f, 0f, 0f, 0f, 0f)),
+    POP("流行", listOf(2.5f, 1.5f, 0.5f, 2.0f, 3.0f)),
+    ROCK("摇滚", listOf(4.5f, 2.0f, -1.0f, 2.5f, 4.0f)),
+    VOCAL("人声", listOf(-2.0f, 0.5f, 3.5f, 3.0f, 1.0f)),
+    BASS_BOOST("低音增强", listOf(6.0f, 4.0f, 0.5f, 0f, 0.5f)),
+    CUSTOM("自定义", listOf(0f, 0f, 0f, 0f, 0f))
+}
+
+data class EqBandSpec(
+    val title: String,
+    val freqLabel: String,
+    val freqHz: Float
+)
+
+val EQ_BAND_SPECS = listOf(
+    EqBandSpec("低音", "60Hz", 60f),
+    EqBandSpec("中低音", "250Hz", 250f),
+    EqBandSpec("中音", "1kHz", 1000f),
+    EqBandSpec("中高音", "4kHz", 4000f),
+    EqBandSpec("高音", "12kHz", 12000f)
+)
+
+/**
+ * AutoEQ / Target response curves computed analytically via RBJ biquads and resampled to 64 bands.
+ */
+enum class AutoEqProfile(val label: String, val subtitle: String) {
+    NONE("关闭 AutoEQ", "纯手动 5 段 PEQ"),
+    HARMAN_2019("哈曼 2019", "流行参考曲线 · 饱满低频与自然高频"),
+    STUDIO_FLAT("参考监听", "平直还原 · 细节通透"),
+    WARM_VOCAL("温暖人声", "柔化齿音 · 突出人声厚度"),
+    DEEP_BASS("深潜低频", "增强下潜 · 不浑浊中频")
+}
+
+/**
+ * Static Spatial Audio mode (Route A global coordination + Route B in-app binaural renderer).
+ */
+enum class SpatialAudioMode(val label: String) {
+    OFF("关闭"),
+    MUSIC("音乐厅"),
+    CINEMA("影院模式")
+}
+
+val HEARING_TEST_FREQS_HZ = listOf(250, 500, 1000, 2000, 4000, 8000)
+
+data class HearingProfile(
+    val leftThresholdsDb: List<Float> = List(6) { 0f },   // Relative hearing threshold offset 0..30 dB
+    val rightThresholdsDb: List<Float> = List(6) { 0f },
+    val compensationEnabled: Boolean = false,
+    val strengthPercent: Int = 60,                        // 0..100% compensation intensity
+    val isCalibrated: Boolean = false
+)
+
+data class EqUiState(
+    val enabled: Boolean = true,
+    val preset: EqPreset = EqPreset.DEFAULT,
+    val autoEqProfile: AutoEqProfile = AutoEqProfile.NONE,
+    val bandGainsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f), // Range -10f..+10f dB
+    val channelBalance: Float = 0f,                             // -1.0 (Full Left) .. 0.0 (Center) .. +1.0 (Full Right)
+    val globalFallbackEnabled: Boolean = true,                  // Session 0 compatibility fallback toggle
+    val activeSessionCount: Int = 0,
+    val activeSessionLabel: String = "全局混音兜底 (Session 0)",
+    val preAmpCutDb: Float = 0f,                                // Pure digital anti-clipping headroom
+    val hearingProfile: HearingProfile = HearingProfile(),
+    val spatialMode: SpatialAudioMode = SpatialAudioMode.OFF,
+    val systemSpatialActive: Boolean = false,
+    val systemMonoEnabled: Boolean = false,
+    val systemBalanceOffset: Float = 0f,
+    val fittedCurvePreviewDb: List<Float> = List(32) { 0f },    // Live 32-pt RBJ fitted curve for UI display
+    val engineStatus: String = "就绪"
+)
+
+/**
+ * Find My Earbuds playback channel selector.
+ */
+enum class FindEarbudsChannel(val label: String) {
+    LEFT("仅左耳响"),
+    RIGHT("仅右耳响"),
+    BOTH("双耳同时响")
+}
+
+data class FindEarbudsUiState(
+    val isRinging: Boolean = false,
+    val ringRampProgress: Float = 0f,
+    val channel: FindEarbudsChannel = FindEarbudsChannel.BOTH,
+    val rssiDbm: Int? = null,
+    val heatLevel: Float = 0f, // 0f (cold/far) .. 1f (hot/very close)
+    val estimatedMeters: Float? = null,
+    val signalTrend: String = "",
+    val rssiSource: String = "",
+    val distanceLabel: String = "等待测距",
+    val isScanningRadar: Boolean = false,
+    val isBluetoothAudioReady: Boolean = false,
+    val hasLocationPermission: Boolean = false,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val accuracyMeters: Float? = null,
+    val addressLabel: String = "暂未获取位置",
+    val locationTimeLabel: String = "",
+    val statusNote: String = "仅通过蓝牙耳机播放渐进式高频铃声（10 秒内由小到大），不会通过手机外放，防止误触震伤耳朵。"
+)
+
+/**
+ * Live state for the in-app speech denoiser & A/B comparison recorder.
+ */
+data class SpeechTestUiState(
+    val isRecording: Boolean = false,
+    val isPlaying: Boolean = false,
+    val activeTrack: SpeechTrackMode = SpeechTrackMode.DENOISED,
+    val strength: DenoiseStrength = DenoiseStrength.STANDARD,
+    val micSource: MicSource = MicSource.PHONE,
+    val hasRecording: Boolean = false,
+    val recordedSeconds: Float = 0f,
+    val playbackProgress: Float = 0f,
+    val avgSuppressionDb: Float = 0f,
+    val waveformBars: List<Float> = List(32) { 0.08f },
+    val statusMessage: String = "点击下方「开始录音」，录几秒说话声即可实时对比原声与降噪效果"
+)
+
+/**
+ * Optional warm low-pass ambient soundscapes (never bright raw hiss).
+ */
+enum class AmbientSoundType(val label: String) {
+    OFF("关闭"),
+    DEEP_BROWN("深海低频"),
+    SOFT_RAIN("柔和雨声"),
+    CABIN("机舱微风")
+}
+
+/**
+ * Shared UI state exposed by NoiseAssistService.
+ */
+data class NoiseUiState(
+    val isServiceRunning: Boolean = false,
+    val ambientDbFs: Float = -60f,
+    val scene: NoiseScene = NoiseScene.QUIET,
+    val autoVolumeEnabled: Boolean = true,
+    val autoVolumeDeltaSteps: Int = 0,
+    val eqEngineStatus: String = "未启动",
+    val maskingEnabled: Boolean = false,
+    val ambientSoundType: AmbientSoundType = AmbientSoundType.DEEP_BROWN,
+    val autoMasking: Boolean = true,
+    val manualMaskingLevel: Float = 0.25f, // 0f..1f
+    val maxSafeVolumeCap: Float = 0.70f,   // Hard ceiling for generated soundscape & auto volume
+    val appliedMaskingGain: Float = 0f,
+    val adaptiveEqEnabled: Boolean = true,
+    val speechMicSource: MicSource = MicSource.PHONE,
+    val isSpeechTestRecording: Boolean = false,
+    val statusMessage: String = "未启动"
+)

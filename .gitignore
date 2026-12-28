@@ -1,0 +1,27 @@
+# Gradle / Kotlin / Android build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+.cxx/
+.externalNativeBuild/
+captures/
+
+# Local environment & IDE files
+local.properties
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Keystores & Release APKs (never commit signing keys or local builds)
+keystore/
+*.jks
+*.keystore
+*.apk
+*.aab
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini

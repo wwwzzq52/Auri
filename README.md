@@ -1,0 +1,98 @@
+<p align="center">
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="116" alt="聆光 Auri 图标" />
+</p>
+
+<h1 align="center">聆光 · Auri</h1>
+
+<p align="center">
+  <b>通用 Android 蓝牙耳机伴侣 · 开盒 3D 弹窗 · 全局调音 · 个性听感 · 声波清灰 · 护耳守护</b>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Android%209%20~%2017-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 9~17" />
+  <img src="https://img.shields.io/badge/Language-Kotlin%202.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.0" />
+  <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
+  <img src="https://img.shields.io/badge/Version-v1.4.0-0EA5E9?style=flat-square" alt="Version v1.4.0" />
+</p>
+
+---
+
+**聆光（Auri）** 是一款专为 Android 平台打造的通用蓝牙耳机伴侣应用，采用 **Kotlin + Jetpack Compose** 纯原生构建，全面适配 Android 9 ～ Android 17。
+
+不挑耳机品牌、无需依赖官方 App、无广告、无后台云端追踪——只要是一副标准蓝牙耳机（Classic BR/EDR、BLE 或 LE Audio），打开就能用上媲美系统原生的开盒 3D 弹窗、实时分耳电量、全局多段调音、听力定制、声波清灰排水、护耳提醒与精美佩戴数据统计。
+
+---
+
+## 核心亮点
+
+### 1. 开盒 3D 立体弹窗 & 自定义壁纸
+- **桌面级悬浮卡片**：无需打开软件，耳机开盖/开机连上手机即在桌面或任意应用上方自动弹出电量卡片（内置 `CompanionDeviceService` 系统级伴侣唤醒与低功耗前台守护，适配 ColorOS / Android 17 后台限制）。
+- **真 3D 立体旋转模型**：内置实时光照与三维网格渲染器，根据耳机形态自动匹配头戴式、入耳式或充电盒模型，支持平滑自转与手指拖动旋转。
+- **自定义弹窗壁纸**：支持从系统相册挑选任意图片作为弹窗背景，自动等比裁剪至标准卡片尺寸并可自由调节暗度遮罩。
+
+### 2. 五重协议精准读电量 & 硬件降噪切换
+- **多协议电量采集**：聚合标准 BLE GATT Battery Service (`0x180F`/`0x2A19`)、BLE 广播报文解析、HFP 厂商指令（`+IPHONEACCEV` / `+XEVENT`）、Android Metadata 分耳字段与系统广播，尽可能读取左耳 / 右耳 / 充电盒电量，填补部分手机原生状态栏不显示耳机电量的空白。
+- **降噪 / 通透快捷开关**：针对支持标准或公开协议的降噪耳机（如 Apple AAP、Sony MDR、Samsung SPP、Soundcore 等），在首页自动呈现「降噪 / 通透 / 关闭」一键切换。
+
+### 3. 全链路专业音质引擎（对所有音乐 App 全局生效）
+- **全局多段均衡器**：基于 Android `DynamicsProcessing` 引擎，自动动态绑定网易云音乐、QQ 音乐、B 站等播放器的 `audioSessionId`，支持 5 段直观调节（`60Hz / 250Hz / 1kHz / 4kHz / 12kHz`）与 6 种预设（默认 / 流行 / 摇滚 / 人声 / 低音增强 / 自定义），底层通过 RBJ 滤波公式拟合为 64 段高精度曲线，并配合纯数字前置衰减与 `-0.5 dB` 限幅器防止破音削波。
+- **个性听感与声道平衡**：内置全量程无音量限制的 6 频段左右耳独立纯音测听（48kHz 汉宁窗防爆音、切屏/锁屏自动静音防炸耳），测完后生成左右耳独立补偿曲线并叠加进全局均衡器；同步提供左右声道平衡滑块与系统无障碍单声道冲突检测。
+- **全局空间音效**：优先协同系统原生 `Spatializer` 空间音频与头部追踪，自动避让防止重复渲染；普通耳机则提供全局「影院氛围 / 音乐厅声场」声学优化模式。
+
+### 4. 护耳保护与健康管理
+- **安全音量硬上限**：支持设定蓝牙最大安全音量百分比，耳机连接瞬间多阶段压低突发过高音量（防止连接提示音或上次外放音量炸耳），佩戴期间超过上限自动平滑回弹。
+- **自定义久戴提醒**：内置 30 分钟、60 分钟快捷档，也支持任意秒 / 分钟 / 小时自定义阈值；连续佩戴超时后触发轻柔震动、系统通知与顶部悬浮提醒卡片，摘下耳机休息 3 分钟以上自动清零。
+
+### 5. 实用耳机工具箱（真·单耳独立发声）
+- **查找耳机**：顶部直接呈现地图记录最后一次佩戴位置，支持一键跳转导航；近场寻物时支持 **左耳 / 右耳 / 双耳** 播放渐进式高频蜂鸣（音量由小到大防误触伤耳，仅耳机发声不吵手机外放）。
+- **高频声波清灰 / 排水**：内置 165Hz 低频振动排水与高频扫频清灰模式，支持双耳、仅左耳、仅右耳独立清理。
+- **低延迟零串扰直通**：针对部分 Android 机型默认通道挂载系统空间音效导致左右耳串音的问题，寻物、清灰与测听全面直连原生 48kHz 低延迟零音效通道，实现真正的单耳独立播放。
+
+### 6. 实时毛玻璃交互 & 佩戴数据可视化
+- **双主题质感**：明亮主题采用清爽高对比卡片 + 实时 GPU 28dp 高斯模糊毛玻璃悬浮底栏；深色主题保留暗夜液态玻璃光泽与微交互倾角。
+- **物理弹性手势**：底部导航栏支持按压下沉（松手回弹）与长按左右丝滑切换（配细腻震动）；多设备页面支持跟手倾斜、按滑动速度飞出补位的卡片堆叠交互。
+- **全周期佩戴统计**：本地 SQLite 离线记录每日、每周、每月与累计佩戴数据；首页配备实时天气栏与「今日佩戴时段」柱形图 + 折线图组合视图，支持按小时点选查看。
+
+---
+
+## 技术栈与项目结构
+
+- **语言与框架**：Kotlin 2.0 + Jetpack Compose（Material 3）+ Coroutines / StateFlow
+- **目标版本**：`compileSdk = 37`（Android 17），`targetSdk = 37`，`minSdk = 28`（Android 9+）
+- **核心模块**：
+  ```text
+  app/src/main/java/com/example/calmbuds/
+  ├── MainActivity.kt              # 应用入口、动态权限与沉浸式系统栏
+  ├── audio/                       # 64段RBJ均衡器、听力测听引擎、声波清灰、寻物音频、安全音量守护、空间音效
+  ├── bluetooth/                   # 蓝牙状态监控、五重电量采集、BLE广播解析、硬件ANC控制、伴侣唤醒、设备配对
+  ├── data/                        # SQLite 本地佩戴数据库、统计仓库、天气获取、耳机定位记录
+  ├── model/                       # 耳机、均衡器、听感、统计与设备管理数据模型
+  ├── service/                     # 桌面 3D 弹窗管理、前台守护服务、久戴提醒、自定义壁纸管理
+  └── ui/                          # 今天/统计/设备主界面、实时毛玻璃组件、3D耳机渲染器、物理回弹抽屉与主题系统
+  ```
+
+---
+
+## 本地编译运行
+
+1. 安装 **Android Studio**（建议配置 **JDK 17** 作为 Gradle JDK）。
+2. 克隆本仓库并打开项目目录：
+   ```bash
+   git clone https://github.com/xxxadministrator-beep/Auri.git
+   ```
+3. 执行构建命令：
+   ```bash
+   ./gradlew :app:assembleDebug
+   ```
+4. 如需发布签名版 APK，可在项目根目录 `keystore/` 放入签名文件并通过环境变量 `CALMBUDS_STORE_PASS` / `CALMBUDS_KEY_PASS` 传入密码后运行 `./gradlew :app:assembleRelease`。
+
+---
+
+## 权限说明
+
+聆光（Auri）为**纯本地离线应用**（仅在首页刷新天气与查找耳机加载地图瓦片时联网），所有蓝牙记录、听感曲线和佩戴数据仅保存在你的手机本地：
+
+- **附近设备（蓝牙）**：读取耳机连接状态、分耳电量与快捷配对。
+- **悬浮窗权限**：在手机桌面和其他 App 上方展示开盖 3D 弹窗与久戴提醒卡片。
+- **位置权限（可选）**：用于首页显示当地天气、记录耳机最后一次断开位置。
+- **通知权限（可选）**：用于久戴护耳提醒及前台保活状态栏展示。

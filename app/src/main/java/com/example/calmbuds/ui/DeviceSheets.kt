@@ -1,0 +1,778 @@
+package com.example.calmbuds.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.calmbuds.model.DeviceIconType
+import com.example.calmbuds.model.DeviceSortMode
+import com.example.calmbuds.model.DeviceUsageStat
+import com.example.calmbuds.model.HeadsetInfo
+import com.example.calmbuds.model.ListeningSession
+import com.example.calmbuds.model.PairingUiState
+import com.example.calmbuds.model.StatsSnapshot
+import com.example.calmbuds.model.TrackedDevice
+import com.example.calmbuds.model.formatDurationCompact
+import com.example.calmbuds.model.formatSharePercent
+import com.example.calmbuds.service.PopupWallpaperStore
+import com.example.calmbuds.ui.components.DeviceArtwork
+import com.example.calmbuds.ui.components.DurationHeadline
+import com.example.calmbuds.ui.components.GlassButton
+import com.example.calmbuds.ui.components.GlassButtonTone
+import com.example.calmbuds.ui.components.GlassCard
+import com.example.calmbuds.ui.components.GlassChip
+import com.example.calmbuds.ui.components.GlassSlidingSegmentedControl
+import com.example.calmbuds.ui.components.RubberBandBottomSheet
+import com.example.calmbuds.ui.theme.AppThemeMode
+import com.example.calmbuds.ui.theme.CalmColors
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
+
+@Composable
+fun DeviceDetailSheet(
+    stat: DeviceUsageStat,
+    headset: HeadsetInfo,
+    sessions: List<ListeningSession>,
+    onManageClick: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val formatter = remember { DateTimeFormatter.ofPattern("yyyy/M/d HH:mm") }
+    val zone = remember { ZoneId.systemDefault() }
+    val isConnected = headset.isConnected && (
+        headset.deviceAddress == stat.device.id ||
+            stat.mergedChildren.any { it.id == headset.deviceAddress }
+        )
+
+    RubberBandBottomSheet(
+        onDismiss = onDismiss,
+        initialFraction = 0.66f
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                DeviceArtwork(type = stat.device.iconType, size = 62.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stat.device.displayName,
+                        color = CalmColors.TextPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = buildString {
+                            append(stat.device.id)
+                            if (isConnected) {
+                                append(" · 已连接")
+                                val l = headset.displayLeftBattery
+                                val r = headset.displayRightBattery
+                                if (l != null || r != null) {
+                                    append(" (L ${l ?: "--"}% · R ${r ?: "--"}%)")
+                                }
+                            }
+                        },
+                        color = if (isConnected) CalmColors.SafeGreen else CalmColors.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+                GlassButton(
+                    text = "管理",
+                    onClick = onManageClick,
+                    tone = GlassButtonTone.NEUTRAL,
+                    compact = true
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                GlassCard(modifier = Modifier.weight(1f), shape = RoundedCornerShape(18.dp)) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("累计时长", color = CalmColors.TextSecondary, fontSize = 11.sp)
+                        DurationHeadline(stat.totalSec, numberSize = 20.sp, unitSize = 11.sp)
+                    }
+                }
+                GlassCard(modifier = Modifier.weight(1f), shape = RoundedCornerShape(18.dp)) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("时长占比", color = CalmColors.TextSecondary, fontSize = 11.sp)
+                        Text(formatSharePercent(stat.sharePercent), color = CalmColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                GlassCard(modifier = Modifier.weight(1f), shape = RoundedCornerShape(18.dp)) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("平均音量", color = CalmColors.TextSecondary, fontSize = 11.sp)
+                        Text(
+                            text = if (stat.avgVolumeDb > 0f) "${stat.avgVolumeDb.roundToInt()} dB" else "--",
+                            color = CalmColors.TextPrimary,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            if (stat.mergedChildren.isNotEmpty()) {
+                Text(
+                    text = "已合并设备：${stat.mergedChildren.joinToString("、") { it.displayName }}",
+                    color = CalmColors.AccentBlue,
+                    fontSize = 12.sp
+                )
+            }
+
+            HorizontalDivider(color = CalmColors.Divider)
+            Text("近期佩戴记录（${sessions.size}）", color = CalmColors.TextSecondary, fontSize = 12.sp)
+
+            if (sessions.isEmpty()) {
+                Text(
+                    text = "暂无佩戴记录。连接耳机后会自动每 5 秒累计一次。",
+                    color = CalmColors.TextMuted,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(sessions, key = { it.id }) { session ->
+                        val startStr = Instant.ofEpochMilli(session.startMs).atZone(zone).format(formatter)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = startStr + if (session.isActive) " · 进行中" else "",
+                                    color = if (session.isActive) CalmColors.SafeGreen else CalmColors.TextPrimary,
+                                    fontSize = 13.sp
+                                )
+                                Text(
+                                    text = "平均音量 ${session.avgVolumeDb.roundToInt()} dB(A)",
+                                    color = CalmColors.TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Text(
+                                text = formatDurationCompact(session.durationSec),
+                                color = CalmColors.AccentBlue,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DeviceManageSheet(
+    stat: DeviceUsageStat,
+    allRootDevices: List<TrackedDevice>,
+    onRename: (String) -> Unit,
+    onSelectIcon: (DeviceIconType) -> Unit,
+    onMergeInto: (String) -> Unit,
+    onUnmergeChild: (String) -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var nameInput by remember(stat.device.id) { mutableStateOf(stat.device.customName ?: stat.device.bluetoothName) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val mergeTargets = allRootDevices.filter { it.id != stat.device.id }
+
+    RubberBandBottomSheet(
+        onDismiss = onDismiss,
+        initialFraction = 0.72f
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text("管理设备", color = CalmColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+
+            OutlinedTextField(
+                value = nameInput,
+                onValueChange = { nameInput = it },
+                label = { Text("自定义显示名称") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = CalmColors.AccentBlue,
+                    unfocusedBorderColor = CalmColors.CardBorderTop,
+                    focusedTextColor = CalmColors.TextPrimary,
+                    unfocusedTextColor = CalmColors.TextPrimary
+                )
+            )
+            GlassButton(
+                text = "保存名称",
+                onClick = { onRename(nameInput) },
+                tone = GlassButtonTone.ACCENT,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Text("设备图标", color = CalmColors.TextSecondary, fontSize = 12.sp)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DeviceIconType.entries.forEach { type ->
+                    GlassChip(
+                        label = type.label,
+                        selected = stat.device.iconType == type,
+                        onClick = { onSelectIcon(type) },
+                        leadingIcon = { DeviceArtwork(type = type, size = 18.dp) }
+                    )
+                }
+            }
+
+            if (stat.mergedChildren.isNotEmpty()) {
+                HorizontalDivider(color = CalmColors.Divider)
+                Text("已合并到本设备的耳机", color = CalmColors.TextSecondary, fontSize = 12.sp)
+                stat.mergedChildren.forEach { child ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(child.displayName, color = CalmColors.TextPrimary, fontSize = 13.sp)
+                        TextButton(onClick = { onUnmergeChild(child.id) }) {
+                            Text("取消合并", color = CalmColors.AccentBlue)
+                        }
+                    }
+                }
+            }
+
+            if (mergeTargets.isNotEmpty()) {
+                HorizontalDivider(color = CalmColors.Divider)
+                Text("将本设备合并到：", color = CalmColors.TextSecondary, fontSize = 12.sp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    mergeTargets.forEach { target ->
+                        GlassButton(
+                            text = target.displayName,
+                            onClick = { onMergeInto(target.id); onDismiss() },
+                            tone = GlassButtonTone.NEUTRAL,
+                            compact = true
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = CalmColors.Divider)
+            if (!confirmDelete) {
+                GlassButton(
+                    text = "删除该设备及其记录",
+                    onClick = { confirmDelete = true },
+                    tone = GlassButtonTone.DANGER,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    GlassButton(
+                        text = "取消",
+                        onClick = { confirmDelete = false },
+                        tone = GlassButtonTone.NEUTRAL,
+                        modifier = Modifier.weight(1f)
+                    )
+                    GlassButton(
+                        text = "确认删除",
+                        onClick = { onDelete(); onDismiss() },
+                        tone = GlassButtonTone.DANGER,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SortAndMergeSheet(
+    stats: StatsSnapshot,
+    onSelectSortMode: (DeviceSortMode) -> Unit,
+    onMoveDevice: (String, Boolean) -> Unit,
+    onMergeDevices: (sourceId: String, targetId: String) -> Unit,
+    onUnmergeDevice: (sourceId: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val rootDevices = stats.devicesSorted.map { it.device }
+    var selectedSource by remember { mutableStateOf<String?>(null) }
+    var selectedTarget by remember { mutableStateOf<String?>(null) }
+
+    RubberBandBottomSheet(
+        onDismiss = onDismiss,
+        initialFraction = 0.72f
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Text("排序与合并", color = CalmColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            }
+            item {
+                Text("设备排序方式", color = CalmColors.TextSecondary, fontSize = 12.sp)
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DeviceSortMode.entries.forEach { mode ->
+                        GlassChip(
+                            label = mode.label,
+                            selected = stats.sortMode == mode,
+                            onClick = { onSelectSortMode(mode) }
+                        )
+                    }
+                }
+            }
+
+            if (stats.sortMode == DeviceSortMode.CUSTOM && rootDevices.size > 1) {
+                item {
+                    Text("调整自定义顺序", color = CalmColors.TextSecondary, fontSize = 12.sp)
+                }
+                items(rootDevices, key = { "sort_${it.id}" }) { dev ->
+                    val idx = rootDevices.indexOf(dev)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            DeviceArtwork(type = dev.iconType, size = 28.dp)
+                            Text(dev.displayName, color = CalmColors.TextPrimary, fontSize = 14.sp)
+                        }
+                        Row {
+                            TextButton(enabled = idx > 0, onClick = { onMoveDevice(dev.id, true) }) {
+                                Text("上移", color = if (idx > 0) CalmColors.AccentBlue else CalmColors.TextMuted)
+                            }
+                            TextButton(enabled = idx < rootDevices.lastIndex, onClick = { onMoveDevice(dev.id, false) }) {
+                                Text("下移", color = if (idx < rootDevices.lastIndex) CalmColors.AccentBlue else CalmColors.TextMuted)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                HorizontalDivider(color = CalmColors.Divider)
+                Text("合并重复或更换后的耳机", color = CalmColors.TextSecondary, fontSize = 12.sp)
+                Text(
+                    "合并后原始记录仍会保留，随时可以取消合并。",
+                    color = CalmColors.TextMuted,
+                    fontSize = 11.sp
+                )
+            }
+
+            if (rootDevices.size >= 2) {
+                item {
+                    Text("选择要并入的耳机（来源）", color = CalmColors.TextSecondary, fontSize = 11.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rootDevices.forEach { d ->
+                            GlassChip(
+                                label = d.displayName,
+                                selected = selectedSource == d.id,
+                                onClick = { selectedSource = d.id }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("合并到目标耳机", color = CalmColors.TextSecondary, fontSize = 11.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rootDevices.filter { it.id != selectedSource }.forEach { d ->
+                            GlassChip(
+                                label = d.displayName,
+                                selected = selectedTarget == d.id,
+                                onClick = { selectedTarget = d.id }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val canMerge = selectedSource != null && selectedTarget != null && selectedSource != selectedTarget
+                    GlassButton(
+                        text = "确认合并",
+                        enabled = canMerge,
+                        tone = GlassButtonTone.ACCENT,
+                        onClick = {
+                            val src = selectedSource ?: return@GlassButton
+                            val tgt = selectedTarget ?: return@GlassButton
+                            onMergeDevices(src, tgt)
+                            selectedSource = null
+                            selectedTarget = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            if (stats.mergedDevices.isNotEmpty()) {
+                item {
+                    HorizontalDivider(color = CalmColors.Divider)
+                    Text("已合并的设备", color = CalmColors.TextSecondary, fontSize = 12.sp)
+                }
+                items(stats.mergedDevices, key = { "merged_${it.id}" }) { child ->
+                    val targetName = stats.allDevices.firstOrNull { it.id == child.mergedIntoId }?.displayName ?: "未知"
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("${child.displayName} → $targetName", color = CalmColors.TextPrimary, fontSize = 13.sp)
+                        TextButton(onClick = { onUnmergeDevice(child.id) }) {
+                            Text("取消合并", color = CalmColors.AccentBlue)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StatsSettingsSheet(
+    stats: StatsSnapshot,
+    themeMode: AppThemeMode,
+    hasOverlayPermission: Boolean,
+    isIgnoringBatteryOpt: Boolean,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
+    onRequestOverlayPermission: () -> Unit,
+    onRequestIgnoreBatteryOpt: () -> Unit,
+    onOpenAppBackgroundSettings: () -> Unit,
+    onToggleConnectPopup: (Boolean) -> Unit,
+    onPickPopupWallpaper: () -> Unit,
+    onClearPopupWallpaper: () -> Unit,
+    onPopupWallpaperDimChange: (Float) -> Unit,
+    onToggleOnlyWhenPlaying: (Boolean) -> Unit,
+    onClearRealRecords: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val palette = CalmColors.palette
+    val wallpaperState by PopupWallpaperStore.state.collectAsState()
+    val previewBmp = remember(wallpaperState.hasWallpaper, wallpaperState.version) {
+        if (wallpaperState.hasWallpaper) PopupWallpaperStore.loadBitmap(context)?.asImageBitmap() else null
+    }
+    var dimVal by remember(wallpaperState.dimAlpha) { mutableFloatStateOf(wallpaperState.dimAlpha) }
+    var confirmClear by remember { mutableStateOf(false) }
+
+    RubberBandBottomSheet(
+        onDismiss = onDismiss,
+        initialFraction = 0.70f
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text("设置", color = CalmColors.TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+
+            // 1. Theme mode selector (跟随系统 / 明亮 / 深色) — translucent sliding glass pill
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("外观主题", color = CalmColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                val modes = AppThemeMode.entries
+                GlassSlidingSegmentedControl(
+                    items = modes.map { it.label },
+                    selectedIndex = modes.indexOf(themeMode).coerceAtLeast(0),
+                    onSelectIndex = { idx -> modes.getOrNull(idx)?.let(onSelectThemeMode) },
+                    height = 42.dp,
+                    fontSize = 13.sp
+                )
+            }
+
+            HorizontalDivider(color = CalmColors.Divider)
+
+            // 2. Connect popup & custom wallpaper
+            DarkToggleRow(
+                label = "耳机连接时弹出桌面卡片",
+                checked = stats.connectPopupEnabled,
+                onCheckedChange = onToggleConnectPopup
+            )
+            if (stats.connectPopupEnabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("悬浮窗权限（桌面弹窗必需）", color = CalmColors.TextSecondary, fontSize = 12.5.sp)
+                    if (hasOverlayPermission) {
+                        Text("已开启", color = CalmColors.SafeGreen, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    } else {
+                        GlassButton(
+                            text = "去开启",
+                            onClick = onRequestOverlayPermission,
+                            tone = GlassButtonTone.ACCENT,
+                            compact = true
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("后台无限制（防系统杀进程）", color = CalmColors.TextSecondary, fontSize = 12.5.sp)
+                    if (isIgnoringBatteryOpt) {
+                        Text("已开启", color = CalmColors.SafeGreen, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    } else {
+                        GlassButton(
+                            text = "去开启",
+                            onClick = onRequestIgnoreBatteryOpt,
+                            tone = GlassButtonTone.NEUTRAL,
+                            compact = true
+                        )
+                    }
+                }
+                Text(
+                    text = "若划掉后台后不弹窗，点此前往系统应用详情开启「自启动」",
+                    color = CalmColors.AccentBlue,
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onOpenAppBackgroundSettings)
+                        .padding(vertical = 2.dp)
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("弹窗壁纸", color = CalmColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(84.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(palette.cardTop, palette.cardBottom)
+                            )
+                        )
+                        .border(1.dp, palette.cardBorderTop, RoundedCornerShape(18.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (previewBmp != null) {
+                        Image(
+                            bitmap = previewBmp,
+                            contentDescription = "自定义弹窗壁纸预览",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.matchParentSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(Color(0xFF141210).copy(alpha = dimVal))
+                        )
+                    }
+                    Text(
+                        text = if (previewBmp != null) "已设置自定义壁纸" else "跟随当前主题样式",
+                        color = if (previewBmp != null) Color(0xFFF5F2EC) else palette.textSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    GlassButton(
+                        text = "选择壁纸",
+                        onClick = onPickPopupWallpaper,
+                        tone = GlassButtonTone.ACCENT,
+                        compact = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (wallpaperState.hasWallpaper) {
+                        GlassButton(
+                            text = "恢复默认",
+                            onClick = onClearPopupWallpaper,
+                            tone = GlassButtonTone.NEUTRAL,
+                            compact = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                if (wallpaperState.hasWallpaper) {
+                    Text(
+                        text = "壁纸遮罩暗度：${(dimVal * 100).roundToInt()}%",
+                        color = CalmColors.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                    Slider(
+                        value = dimVal,
+                        onValueChange = { dimVal = it },
+                        onValueChangeFinished = { onPopupWallpaperDimChange(dimVal) },
+                        valueRange = 0.15f..0.78f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = CalmColors.AccentBlue,
+                            activeTrackColor = CalmColors.AccentBlue,
+                            inactiveTrackColor = CalmColors.BarTrack
+                        )
+                    )
+                }
+            }
+
+            HorizontalDivider(color = CalmColors.Divider)
+
+            // 3. Stats & data
+            DarkToggleRow(
+                label = "仅播放音频时计入佩戴时长",
+                checked = stats.countOnlyWhenPlaying,
+                onCheckedChange = onToggleOnlyWhenPlaying
+            )
+
+            if (!confirmClear) {
+                GlassButton(
+                    text = "清空统计记录",
+                    onClick = { confirmClear = true },
+                    tone = GlassButtonTone.DANGER,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    GlassButton(
+                        text = "取消",
+                        onClick = { confirmClear = false },
+                        tone = GlassButtonTone.NEUTRAL,
+                        modifier = Modifier.weight(1f)
+                    )
+                    GlassButton(
+                        text = "确认清空",
+                        onClick = {
+                            onClearRealRecords()
+                            confirmClear = false
+                        },
+                        tone = GlassButtonTone.DANGER,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PairingBottomSheet(
+    pairing: PairingUiState,
+    connectedAddress: String?,
+    onScan: () -> Unit,
+    onStopScan: () -> Unit,
+    onPair: (String) -> Unit,
+    onToggleShowAll: (Boolean) -> Unit,
+    onOpenBluetoothSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    RubberBandBottomSheet(
+        onDismiss = {
+            onStopScan()
+            onDismiss()
+        },
+        initialFraction = 0.72f
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 36.dp)
+        ) {
+            PairingCard(
+                pairing = pairing,
+                connectedAddress = connectedAddress,
+                onScan = onScan,
+                onStopScan = onStopScan,
+                onPair = onPair,
+                onToggleShowAll = onToggleShowAll,
+                onOpenBluetoothSettings = onOpenBluetoothSettings
+            )
+        }
+    }
+}

@@ -1,0 +1,565 @@
+package com.example.calmbuds.audio
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.audiofx.AudioEffect
+import android.media.audiofx.DynamicsProcessing
+import android.media.audiofx.Equalizer
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+import com.example.calmbuds.model.AutoEqProfile
+import com.example.calmbuds.model.EQ_BAND_SPECS
+import com.example.calmbuds.model.EqPreset
+import com.example.calmbuds.model.EqUiState
+import com.example.calmbuds.model.HearingProfile
+import com.example.calmbuds.model.NoiseScene
+import com.example.calmbuds.model.SpatialAudioMode
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+
+/**
+ * Stereo 64-band DynamicsProcessing effect holder for a single audioSessionId.
+ *
+ * Android 16/17 AIDL Audio Effect HAL best-practice pipeline:
+ * 1. TRUE 2-channel stereo (`channelCount = 2`) — never collapses stereo to mono!
+ * 2. 64 logarithmic PreEQ bands fitted analytically via RBJ Audio EQ Cookbook.
+ * 3. Independent Left (Channel 0) and Right (Channel 1) PreEQ + inputGain balance.
+ * 4. Pure digital anti-clipping: `inputGain = -G_max` + built-in Limiter (`-0.5 dB` threshold).
+ *    NEVER touches `AudioManager.setStreamVolume()`.
+ */
+class AdaptiveEqController(
+    val audioSessionId: Int = 0
+) {
+    private var processor: DynamicsProcessing? = null
+    private var fallbackEq: Equalizer? = null
+    private var lastScene: NoiseScene? = null
+    private var engineMode: Mode = Mode.OFF
+
+    private var baseManualGains: FloatArray = FloatArray(5) { 0f }
+
+    private enum class Mode {
+        OFF,
+        DYNAMICS_PROCESSING,
+        EQUALIZER,
+        UNSUPPORTED
+    }
+
+    fun setEnabled(enabled: Boolean) {
+        if (!enabled) {
+            release()
+            return
+        }
+        ensureInitialized()
+        processor?.let { runCatching { it.enabled = true } }
+        fallbackEq?.let { runCatching { it.enabled = true } }
+    }
+
+    fun applyFittedStereoCurve(
+        curve: RbjPeqCurveFitter.FittedStereoCurve,
+        channelBalance: Float,
+        enabled: Boolean
+    ) {
+        if (!enabled) {
+            release()
+            return
+        }
+        ensureInitialized()
+
+        when (engineMode) {
+            Mode.DYNAMICS_PROCESSING -> {
+                val dp = processor ?: return
+                val count = curve.cutoffFrequenciesHz.size
+
+                val leftEq = DynamicsProcessing.Eq(true, true, count)
+                val rightEq = DynamicsProcessing.Eq(true, true, count)
+                for (i in 0 until count) {
+                    val f = curve.cutoffFrequenciesHz[i]
+                    leftEq.getBand(i).apply {
+                        cutoffFrequency = f
+                        gain = curve.leftGainsDb[i]
+                        isEnabled = true
+                    }
+                    rightEq.getBand(i).apply {
+                        cutoffFrequency = f
+                        gain = curve.rightGainsDb[i]
+                        isEnabled = true
+                    }
+                }
+
+                // Pure digital anti-clipping (-G_max) + non-boosting balance attenuation (up to -12 dB)
+                val bal = channelBalance.coerceIn(-1f, 1f)
+                val leftBalAtten = if (bal > 0f) -bal * 12f else 0f
+                val rightBalAtten = if (bal < 0f) bal * 12f else 0f
+                val leftInGain = (curve.preAmpCutDb + leftBalAtten).coerceIn(-24f, 0f)
+                val rightInGain = (curve.preAmpCutDb + rightBalAtten).coerceIn(-24f, 0f)
+
+                val limiter = DynamicsProcessing.Limiter(
+                    true,     // inUse
+                    true,     // enabled
+                    0,        // linkGroup (stereo-linked limiting preserves stereo imaging!)
+                    1.5f,     // attackTime ms
+                    60.0f,    // releaseTime ms
+                    10.0f,    // ratio 10:1 brickwall-style protection
+                    -0.5f,    // threshold -0.5 dB
+                    0.0f      // postGain 0 dB
+                )
+
+                val ok = runCatching {
+                    dp.setInputGainbyChannel(0, leftInGain)
+                    dp.setInputGainbyChannel(1, rightInGain)
+                    dp.setPreEqByChannelIndex(0, leftEq)
+                    dp.setPreEqByChannelIndex(1, rightEq)
+                    dp.setLimiterAllChannelsTo(limiter)
+                    dp.enabled = true
+                }.isSuccess
+
+                if (!ok) {
+                    tryFallbackEqualizer(curve)
+                }
+            }
+
+            Mode.EQUALIZER -> applyFallbackEqualizer(curve)
+            else -> Unit
+        }
+    }
+
+    /** Legacy scene helper used by optional NoiseAssistService. */
+    fun applyScene(scene: NoiseScene, enabled: Boolean) {
+        if (!enabled) {
+            release()
+            return
+        }
+        if (lastScene == scene && engineMode == Mode.DYNAMICS_PROCESSING) return
+        lastScene = scene
+        val delta = when (scene) {
+            NoiseScene.QUIET -> floatArrayOf(0f, 0f, 0f, 0f, 0f)
+            NoiseScene.COMMUTE -> floatArrayOf(-1.0f, 0.5f, 1.5f, 2.0f, 0.5f)
+            NoiseScene.LOUD -> floatArrayOf(-2.0f, 0.5f, 2.5f, 3.0f, 1.0f)
+        }
+        val curve = RbjPeqCurveFitter.fitStereoCurve(
+            userBands5Db = baseManualGains,
+            autoEqProfile = AutoEqProfile.NONE,
+            spatialMode = SpatialAudioMode.OFF,
+            systemSpatialActive = false,
+            hearingProfile = HearingProfile(),
+            adaptiveSceneDelta5Db = delta
+        )
+        applyFittedStereoCurve(curve, channelBalance = 0f, enabled = true)
+    }
+
+    fun isUsingDynamicsProcessing(): Boolean = engineMode == Mode.DYNAMICS_PROCESSING
+
+    fun statusText(): String = when (engineMode) {
+        Mode.DYNAMICS_PROCESSING -> "64 段 RBJ PEQ · Limiter -0.5dB"
+        Mode.EQUALIZER -> "系统兼容 Equalizer"
+        Mode.UNSUPPORTED -> "当前会话不支持音效"
+        Mode.OFF -> "已关闭"
+    }
+
+    fun release() {
+        runCatching {
+            processor?.enabled = false
+            processor?.release()
+        }
+        runCatching {
+            fallbackEq?.enabled = false
+            fallbackEq?.release()
+        }
+        processor = null
+        fallbackEq = null
+        lastScene = null
+        engineMode = Mode.OFF
+    }
+
+    private fun ensureInitialized() {
+        if (engineMode != Mode.OFF) return
+
+        // CRITICAL: channelCount = 2 (stereo) so L/R never collapse to mono!
+        val config = DynamicsProcessing.Config.Builder(
+            DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+            2,                                // Stereo: Channel 0 (L) + Channel 1 (R)
+            true,                             // preEqInUse
+            RbjPeqCurveFitter.BAND_COUNT,     // 64 high-density logarithmic bands
+            false,                            // mbcInUse
+            0,
+            false,                            // postEqInUse
+            0,
+            true                              // limiterInUse (-0.5 dB anti-clipping)
+        ).build()
+
+        val dp = runCatching {
+            DynamicsProcessing(0, audioSessionId, config).apply { enabled = true }
+        }.getOrNull()
+
+        if (dp != null) {
+            processor = dp
+            engineMode = Mode.DYNAMICS_PROCESSING
+            return
+        }
+
+        val eq = runCatching {
+            Equalizer(0, audioSessionId).apply { enabled = true }
+        }.getOrNull()
+
+        if (eq != null) {
+            fallbackEq = eq
+            engineMode = Mode.EQUALIZER
+        } else {
+            engineMode = Mode.UNSUPPORTED
+        }
+    }
+
+    private fun tryFallbackEqualizer(curve: RbjPeqCurveFitter.FittedStereoCurve) {
+        runCatching { processor?.release() }
+        processor = null
+        val eq = runCatching { Equalizer(0, audioSessionId).apply { enabled = true } }.getOrNull()
+        if (eq != null) {
+            fallbackEq = eq
+            engineMode = Mode.EQUALIZER
+            applyFallbackEqualizer(curve)
+        } else {
+            engineMode = Mode.UNSUPPORTED
+        }
+    }
+
+    private fun applyFallbackEqualizer(curve: RbjPeqCurveFitter.FittedStereoCurve) {
+        val eq = fallbackEq ?: return
+        runCatching {
+            val range = eq.bandLevelRange
+            val minMb = range[0].toInt()
+            val maxMb = range[1].toInt()
+            val count = eq.numberOfBands.toInt()
+            for (b in 0 until count) {
+                val freqHz = eq.getCenterFreq(b.toShort()) / 1000f
+                val targetDb = nearestCurveGainDb(freqHz, curve)
+                val targetMb = (targetDb * 100f).toInt().coerceIn(minMb, maxMb).toShort()
+                eq.setBandLevel(b.toShort(), targetMb)
+            }
+            eq.enabled = true
+        }
+    }
+
+    private fun nearestCurveGainDb(freqHz: Float, curve: RbjPeqCurveFitter.FittedStereoCurve): Float {
+        var bestIdx = 0
+        var bestDiff = Float.MAX_VALUE
+        for (i in curve.cutoffFrequenciesHz.indices) {
+            val diff = abs(curve.cutoffFrequenciesHz[i] - freqHz)
+            if (diff < bestDiff) {
+                bestDiff = diff
+                bestIdx = i
+            }
+        }
+        return (curve.leftGainsDb[bestIdx] + curve.rightGainsDb[bestIdx]) * 0.5f
+    }
+}
+
+/**
+ * Multi-layer global Equalizer + Hearing Compensation + Channel Balance + Spatial EQ orchestrator:
+ * - Listens to ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION / CLOSE to dynamically bind real player sessions.
+ * - Retains sessionId = 0 strictly as an optional user-toggleable compatibility fallback.
+ * - Uses 64-band RBJ curve fitting, independent L/R channels, -G_max digital headroom & -0.5 dB Limiter.
+ * - Can temporarily bypass itself during single-ear acoustic cleaning / find-earbuds / hearing tests so
+ *   zero cross-channel processing interferes with pure single-ear playback.
+ */
+class EqualizerManager private constructor(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val sessionControllers = ConcurrentHashMap<Int, AdaptiveEqController>()
+    private val sessionPackages = ConcurrentHashMap<Int, String>()
+    private var globalFallbackController: AdaptiveEqController? = null
+
+    @Volatile
+    private var temporarilyBypassed = false
+    private var sessionReceiverRegistered = false
+
+    private val _uiState = MutableStateFlow(loadInitialState())
+    val uiState: StateFlow<EqUiState> = _uiState.asStateFlow()
+
+    private val sessionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val sessionId = intent.getIntExtra(AudioEffect.EXTRA_AUDIO_SESSION, AudioEffect.ERROR)
+            val pkg = intent.getStringExtra(AudioEffect.EXTRA_PACKAGE_NAME).orEmpty()
+            if (sessionId <= 0 || pkg == appContext.packageName) return
+
+            when (intent.action) {
+                AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION -> {
+                    sessionPackages[sessionId] = pkg
+                    val ctrl = sessionControllers.computeIfAbsent(sessionId) { AdaptiveEqController(it) }
+                    applyCurrentToController(ctrl)
+                    refreshSessionStatus()
+                }
+                AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION -> {
+                    sessionPackages.remove(sessionId)
+                    sessionControllers.remove(sessionId)?.release()
+                    refreshSessionStatus()
+                }
+            }
+        }
+    }
+
+    init {
+        registerSessionListener()
+        refreshSystemAccessibilityFlags()
+        applyAll()
+    }
+
+    private fun registerSessionListener() {
+        if (sessionReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
+            addAction(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                appContext,
+                sessionReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            sessionReceiverRegistered = true
+        }
+    }
+
+    /**
+     * Temporarily releases global session 0 effect while single-ear tools (Acoustic Cleaner,
+     * Find Earbuds, Hearing Test) are actively running so stereo separation stays 100% pure.
+     */
+    fun setTemporarilyBypassed(bypassed: Boolean) {
+        if (temporarilyBypassed == bypassed) return
+        temporarilyBypassed = bypassed
+        applyAll()
+    }
+
+    fun refreshSystemAccessibilityFlags() {
+        val cr = appContext.contentResolver
+        val mono = runCatching { Settings.System.getInt(cr, "master_mono", 0) == 1 }.getOrDefault(false)
+        val balance = runCatching { Settings.System.getFloat(cr, "master_balance", 0f) }.getOrDefault(0f)
+        _uiState.update {
+            it.copy(systemMonoEnabled = mono, systemBalanceOffset = balance)
+        }
+    }
+
+    fun selectPreset(preset: EqPreset) {
+        if (preset == EqPreset.CUSTOM) return
+        val gains = preset.gainsDb.toList()
+        _uiState.update { it.copy(preset = preset, bandGainsDb = gains) }
+        saveState()
+        applyAll()
+    }
+
+    fun selectAutoEqProfile(profile: AutoEqProfile) {
+        _uiState.update { it.copy(autoEqProfile = profile) }
+        saveState()
+        applyAll()
+    }
+
+    fun setBandGain(bandIndex: Int, gainDb: Float) {
+        if (bandIndex !in 0 until EQ_BAND_SPECS.size) return
+        val clamped = gainDb.coerceIn(-10f, 10f)
+        val updated = _uiState.value.bandGainsDb.toMutableList()
+        updated[bandIndex] = clamped
+        _uiState.update { it.copy(preset = EqPreset.CUSTOM, bandGainsDb = updated) }
+        saveState()
+        applyAll()
+    }
+
+    fun setChannelBalance(balance: Float) {
+        val clamped = balance.coerceIn(-1f, 1f)
+        val snapped = if (abs(clamped) < 0.04f) 0f else clamped
+        _uiState.update { it.copy(channelBalance = snapped) }
+        saveState()
+        applyAll()
+    }
+
+    fun setGlobalFallbackEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(globalFallbackEnabled = enabled) }
+        saveState()
+        applyAll()
+    }
+
+    fun setEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(enabled = enabled) }
+        saveState()
+        applyAll()
+    }
+
+    fun updateHearingProfile(profile: HearingProfile) {
+        _uiState.update { it.copy(hearingProfile = profile) }
+        saveState()
+        applyAll()
+    }
+
+    fun setSpatialMode(mode: SpatialAudioMode, systemSpatialActive: Boolean) {
+        _uiState.update {
+            it.copy(spatialMode = mode, systemSpatialActive = systemSpatialActive)
+        }
+        saveState()
+        applyAll()
+    }
+
+    fun updateSystemSpatialActive(active: Boolean) {
+        if (_uiState.value.systemSpatialActive == active) return
+        _uiState.update { it.copy(systemSpatialActive = active) }
+        applyAll()
+    }
+
+    private fun shouldEngineRun(state: EqUiState): Boolean {
+        if (temporarilyBypassed) return false
+        val hasHearing = state.hearingProfile.compensationEnabled && state.hearingProfile.isCalibrated
+        val hasBalance = abs(state.channelBalance) >= 0.04f
+        val hasSpatial = state.spatialMode != SpatialAudioMode.OFF
+        return state.enabled || hasHearing || hasBalance || hasSpatial
+    }
+
+    private fun buildCurrentCurve(state: EqUiState): RbjPeqCurveFitter.FittedStereoCurve {
+        val manualBands = if (state.enabled) state.bandGainsDb.toFloatArray() else FloatArray(5) { 0f }
+        val autoEq = if (state.enabled) state.autoEqProfile else AutoEqProfile.NONE
+        return RbjPeqCurveFitter.fitStereoCurve(
+            userBands5Db = manualBands,
+            autoEqProfile = autoEq,
+            spatialMode = state.spatialMode,
+            systemSpatialActive = state.systemSpatialActive,
+            hearingProfile = state.hearingProfile
+        )
+    }
+
+    private fun applyCurrentToController(ctrl: AdaptiveEqController) {
+        val state = _uiState.value
+        val active = shouldEngineRun(state)
+        val curve = buildCurrentCurve(state)
+        ctrl.applyFittedStereoCurve(curve, state.channelBalance, active)
+    }
+
+    private fun applyAll() {
+        val state = _uiState.value
+        val active = shouldEngineRun(state)
+        val curve = buildCurrentCurve(state)
+
+        // Apply to every dynamically bound third-party player session
+        sessionControllers.values.forEach { ctrl ->
+            ctrl.applyFittedStereoCurve(curve, state.channelBalance, active)
+        }
+
+        // Apply or release optional session 0 global compatibility fallback
+        val useGlobal = active && state.globalFallbackEnabled && sessionControllers.isEmpty()
+        if (useGlobal) {
+            val g = globalFallbackController ?: AdaptiveEqController(0).also { globalFallbackController = it }
+            g.applyFittedStereoCurve(curve, state.channelBalance, true)
+        } else {
+            globalFallbackController?.release()
+            globalFallbackController = null
+        }
+
+        val sampleStatus = sessionControllers.values.firstOrNull()?.statusText()
+            ?: globalFallbackController?.statusText()
+            ?: if (temporarilyBypassed) "单耳测试中暂停" else "已关闭"
+
+        _uiState.update {
+            it.copy(
+                preAmpCutDb = curve.preAmpCutDb,
+                fittedCurvePreviewDb = curve.preview32Db,
+                engineStatus = sampleStatus
+            )
+        }
+        refreshSessionStatus()
+    }
+
+    private fun refreshSessionStatus() {
+        val count = sessionControllers.size
+        val label = when {
+            count > 0 -> {
+                val firstId = sessionControllers.keys.firstOrNull()
+                val pkg = firstId?.let { sessionPackages[it] }.orEmpty().substringAfterLast('.')
+                if (pkg.isNotBlank()) "已绑定会话 #$firstId ($pkg)" else "已绑定 $count 个播放器会话"
+            }
+            _uiState.value.globalFallbackEnabled -> "全局混音兜底 (Session 0)"
+            else -> "等待播放器启动会话…"
+        }
+        _uiState.update {
+            it.copy(activeSessionCount = count, activeSessionLabel = label)
+        }
+    }
+
+    private fun loadInitialState(): EqUiState {
+        val enabled = prefs.getBoolean(KEY_ENABLED, true)
+        val presetName = prefs.getString(KEY_PRESET, EqPreset.DEFAULT.name)
+        val preset = runCatching { EqPreset.valueOf(presetName ?: "") }.getOrDefault(EqPreset.DEFAULT)
+        val autoEqName = prefs.getString(KEY_AUTO_EQ, AutoEqProfile.NONE.name)
+        val autoEq = runCatching { AutoEqProfile.valueOf(autoEqName ?: "") }.getOrDefault(AutoEqProfile.NONE)
+        val spatialName = prefs.getString(KEY_SPATIAL, SpatialAudioMode.OFF.name)
+        val spatial = runCatching { SpatialAudioMode.valueOf(spatialName ?: "") }.getOrDefault(SpatialAudioMode.OFF)
+        val gains = List(5) { idx ->
+            prefs.getFloat("${KEY_BAND_PREFIX}$idx", preset.gainsDb.getOrElse(idx) { 0f })
+        }
+        val balance = prefs.getFloat(KEY_BALANCE, 0f).coerceIn(-1f, 1f)
+        val globalFallback = prefs.getBoolean(KEY_GLOBAL_FALLBACK, true)
+
+        val leftT = List(6) { i -> prefs.getFloat("hear_l_$i", 0f) }
+        val rightT = List(6) { i -> prefs.getFloat("hear_r_$i", 0f) }
+        val hearing = HearingProfile(
+            leftThresholdsDb = leftT,
+            rightThresholdsDb = rightT,
+            compensationEnabled = prefs.getBoolean("hear_enabled", false),
+            strengthPercent = prefs.getInt("hear_strength", 60).coerceIn(0, 100),
+            isCalibrated = prefs.getBoolean("hear_calibrated", false)
+        )
+
+        return EqUiState(
+            enabled = enabled,
+            preset = preset,
+            autoEqProfile = autoEq,
+            bandGainsDb = gains,
+            channelBalance = balance,
+            globalFallbackEnabled = globalFallback,
+            hearingProfile = hearing,
+            spatialMode = spatial
+        )
+    }
+
+    private fun saveState() {
+        val s = _uiState.value
+        prefs.edit().apply {
+            putBoolean(KEY_ENABLED, s.enabled)
+            putString(KEY_PRESET, s.preset.name)
+            putString(KEY_AUTO_EQ, s.autoEqProfile.name)
+            putString(KEY_SPATIAL, s.spatialMode.name)
+            putFloat(KEY_BALANCE, s.channelBalance)
+            putBoolean(KEY_GLOBAL_FALLBACK, s.globalFallbackEnabled)
+            s.bandGainsDb.forEachIndexed { idx, v -> putFloat("${KEY_BAND_PREFIX}$idx", v) }
+            putBoolean("hear_enabled", s.hearingProfile.compensationEnabled)
+            putInt("hear_strength", s.hearingProfile.strengthPercent)
+            putBoolean("hear_calibrated", s.hearingProfile.isCalibrated)
+            s.hearingProfile.leftThresholdsDb.forEachIndexed { idx, v -> putFloat("hear_l_$idx", v) }
+            s.hearingProfile.rightThresholdsDb.forEachIndexed { idx, v -> putFloat("hear_r_$idx", v) }
+            apply()
+        }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "calmbuds_eq_prefs"
+        private const val KEY_ENABLED = "eq_enabled"
+        private const val KEY_PRESET = "eq_preset"
+        private const val KEY_AUTO_EQ = "eq_auto_profile"
+        private const val KEY_SPATIAL = "eq_spatial_mode"
+        private const val KEY_BALANCE = "eq_channel_balance"
+        private const val KEY_GLOBAL_FALLBACK = "eq_global_fallback"
+        private const val KEY_BAND_PREFIX = "eq_band_"
+
+        @Volatile
+        private var instance: EqualizerManager? = null
+
+        fun getInstance(context: Context): EqualizerManager {
+            return instance ?: synchronized(this) {
+                instance ?: EqualizerManager(context.applicationContext).also { instance = it }
+            }
+        }
+    }
+}
