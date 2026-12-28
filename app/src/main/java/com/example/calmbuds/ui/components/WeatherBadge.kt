@@ -83,11 +83,20 @@ fun TopLeftWeatherHeader(
                 }
                 Text(
                     text = buildString {
-                        if (weather.city.isNotBlank()) {
-                            append(weather.city)
-                            append(" · ")
+                        if (weather.isApproximateLocation) {
+                            if (weather.city.isNotBlank()) {
+                                append(weather.city)
+                                append(" · 点此精准定位")
+                            } else {
+                                append("点此开启精准定位")
+                            }
+                        } else {
+                            if (weather.city.isNotBlank()) {
+                                append(weather.city)
+                                append(" · ")
+                            }
+                            append("${weather.minTempC}° / ${weather.maxTempC}°")
                         }
-                        append("${weather.minTempC}° / ${weather.maxTempC}°")
                     },
                     color = CalmColors.TextSecondary,
                     fontSize = 11.5.sp

@@ -8,6 +8,7 @@ import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
+import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +22,10 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 enum class WeatherIconKind {
@@ -43,19 +48,28 @@ data class WeatherUiState(
     val conditionText: String = "获取天气中",
     val iconKind: WeatherIconKind = WeatherIconKind.PARTLY_CLOUDY,
     val lastUpdatedMs: Long = 0L,
+    val isApproximateLocation: Boolean = false,
     val errorNote: String? = null
+)
+
+private data class ResolvedWeatherLocation(
+    val lat: Double,
+    val lng: Double,
+    val cityName: String,
+    val isApproximate: Boolean
 )
 
 /**
  * Lightweight, zero-API-key live weather repository powered by Open-Meteo.
- * Uses GPS/Network location when permitted, and falls back gracefully to IP geolocation so
- * today's weather renders automatically on first launch. Caches results for instant cold starts.
+ * Actively fetches a fresh GPS/Fused/Network location fix when permitted (instead of relying on
+ * null/stale last-known location), and never fabricates a district name from approximate IP centers.
  */
 class WeatherRepository private constructor(context: Context) {
 
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val locExecutor = Executors.newSingleThreadExecutor()
 
     private val _state = MutableStateFlow(loadCached())
     val state: StateFlow<WeatherUiState> = _state.asStateFlow()
@@ -63,10 +77,20 @@ class WeatherRepository private constructor(context: Context) {
     @Volatile
     private var fetchInFlight = false
 
+    fun hasLocationPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            appContext, Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
+            appContext, Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     fun refreshIfStale(force: Boolean = false) {
         val cur = _state.value
         val ageMs = System.currentTimeMillis() - cur.lastUpdatedMs
-        if (!force && cur.hasData && ageMs < CACHE_TTL_MS) return
+        // Immediately upgrade cached IP-fallback weather as soon as real location permission is granted!
+        val needsUpgradeToGps = cur.isApproximateLocation && hasLocationPermission()
+        if (!force && !needsUpgradeToGps && cur.hasData && ageMs < CACHE_TTL_MS) return
         if (fetchInFlight) return
         fetchInFlight = true
         _state.update { it.copy(isLoading = true, errorNote = null) }
@@ -85,9 +109,8 @@ class WeatherRepository private constructor(context: Context) {
                     return@launch
                 }
 
-                val (lat, lng, cityName) = locInfo
                 val urlStr =
-                    "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lng" +
+                    "https://api.open-meteo.com/v1/forecast?latitude=${locInfo.lat}&longitude=${locInfo.lng}" +
                         "&current=temperature_2m,weather_code" +
                         "&daily=temperature_2m_max,temperature_2m_min" +
                         "&timezone=auto&forecast_days=1"
@@ -123,13 +146,14 @@ class WeatherRepository private constructor(context: Context) {
                 val next = WeatherUiState(
                     isLoading = false,
                     hasData = true,
-                    city = cityName,
+                    city = locInfo.cityName,
                     temperatureC = temp.roundToInt(),
                     minTempC = minT.roundToInt(),
                     maxTempC = maxT.roundToInt(),
                     conditionText = desc,
                     iconKind = kind,
                     lastUpdatedMs = now,
+                    isApproximateLocation = locInfo.isApproximate,
                     errorNote = null
                 )
                 saveCache(next)
@@ -149,35 +173,43 @@ class WeatherRepository private constructor(context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun resolveCoordinates(): Triple<Double, Double, String>? {
-        val hasPerm = ContextCompat.checkSelfPermission(
-            appContext, Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
-            appContext, Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (hasPerm) {
+    private fun resolveCoordinates(): ResolvedWeatherLocation? {
+        if (hasLocationPermission()) {
             val lm = appContext.getSystemService(LocationManager::class.java)
             if (lm != null) {
                 val providers = buildList {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lm.allProviders.contains(LocationManager.FUSED_PROVIDER)) {
                         add(LocationManager.FUSED_PROVIDER)
                     }
-                    if (lm.allProviders.contains(LocationManager.GPS_PROVIDER)) add(LocationManager.GPS_PROVIDER)
                     if (lm.allProviders.contains(LocationManager.NETWORK_PROVIDER)) add(LocationManager.NETWORK_PROVIDER)
+                    if (lm.allProviders.contains(LocationManager.GPS_PROVIDER)) add(LocationManager.GPS_PROVIDER)
                 }
-                val best: Location? = providers.mapNotNull { p ->
+
+                val now = System.currentTimeMillis()
+                val freshCached: Location? = providers.mapNotNull { p ->
+                    runCatching { lm.getLastKnownLocation(p) }.getOrNull()
+                }.filter { loc ->
+                    (now - loc.time) in 0L..FRESH_LOC_AGE_MS
+                }.maxByOrNull { it.time }
+
+                // Actively fetch a fresh live location fix on Android 11+ whenever no recent cache exists
+                val liveLoc = freshCached ?: fetchCurrentLocationSync(lm, providers) ?: providers.mapNotNull { p ->
                     runCatching { lm.getLastKnownLocation(p) }.getOrNull()
                 }.maxByOrNull { it.time }
 
-                if (best != null) {
-                    val city = resolveCityName(best.latitude, best.longitude) ?: "本地"
-                    return Triple(best.latitude, best.longitude, city)
+                if (liveLoc != null) {
+                    val city = resolveCityName(liveLoc.latitude, liveLoc.longitude, allowDistrict = true) ?: "本地"
+                    return ResolvedWeatherLocation(
+                        lat = liveLoc.latitude,
+                        lng = liveLoc.longitude,
+                        cityName = city,
+                        isApproximate = false
+                    )
                 }
             }
         }
 
-        // Seamless IP-based fallback when location permission isn't granted yet
+        // Approximate IP fallback (city-level only — NEVER reverse-geocode a bogus district like ISP gateway!)
         val geoJs = httpGetString("https://get.geojs.io/v1/ip/geo.json")
         if (geoJs != null) {
             runCatching {
@@ -186,8 +218,8 @@ class WeatherRepository private constructor(context: Context) {
                 val lng = j.optString("longitude").toDoubleOrNull()
                 val city = j.optString("city").ifBlank { j.optString("region") }.ifBlank { "当地" }
                 if (lat != null && lng != null) {
-                    val localizedCity = resolveCityName(lat, lng) ?: city
-                    return Triple(lat, lng, localizedCity)
+                    val localizedCity = resolveCityName(lat, lng, allowDistrict = false) ?: city
+                    return ResolvedWeatherLocation(lat, lng, localizedCity, isApproximate = true)
                 }
             }
         }
@@ -201,8 +233,8 @@ class WeatherRepository private constructor(context: Context) {
                     val lng = j.optDouble("longitude", Double.NaN)
                     val city = j.optString("city").ifBlank { "当地" }
                     if (!lat.isNaN() && !lng.isNaN()) {
-                        val localizedCity = resolveCityName(lat, lng) ?: city
-                        return Triple(lat, lng, localizedCity)
+                        val localizedCity = resolveCityName(lat, lng, allowDistrict = false) ?: city
+                        return ResolvedWeatherLocation(lat, lng, localizedCity, isApproximate = true)
                     }
                 }
             }
@@ -210,14 +242,43 @@ class WeatherRepository private constructor(context: Context) {
         return null
     }
 
+    @SuppressLint("MissingPermission")
+    private fun fetchCurrentLocationSync(lm: LocationManager, providers: List<String>): Location? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        for (provider in providers) {
+            val enabled = runCatching { lm.isProviderEnabled(provider) }.getOrDefault(false)
+            if (!enabled) continue
+            val resultRef = AtomicReference<Location?>(null)
+            val latch = CountDownLatch(1)
+            val cancel = CancellationSignal()
+            val requested = runCatching {
+                lm.getCurrentLocation(provider, cancel, locExecutor) { loc ->
+                    resultRef.set(loc)
+                    latch.countDown()
+                }
+                true
+            }.getOrDefault(false)
+            if (!requested) continue
+            val done = runCatching { latch.await(4500L, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+            if (!done) cancel.cancel()
+            resultRef.get()?.let { return it }
+        }
+        return null
+    }
+
     @Suppress("DEPRECATION")
-    private fun resolveCityName(lat: Double, lng: Double): String? {
+    private fun resolveCityName(lat: Double, lng: Double, allowDistrict: Boolean): String? {
         return runCatching {
             val geocoder = Geocoder(appContext, Locale.CHINA)
             val addr = geocoder.getFromLocation(lat, lng, 1)?.firstOrNull() ?: return@runCatching null
-            (addr.subLocality ?: addr.locality ?: addr.adminArea)
-                ?.removeSuffix("市")
-                ?.takeIf { it.isNotBlank() }
+            val raw = if (allowDistrict) {
+                // Real GPS/Network fix: prefer district/county (e.g. "海淀区" / "二七区"), fallback to city
+                addr.subLocality ?: addr.locality ?: addr.adminArea
+            } else {
+                // Approximate IP center: ONLY show city level, never fabricate a district from an ISP gateway!
+                addr.locality ?: addr.adminArea
+            }
+            raw?.removeSuffix("市")?.takeIf { it.isNotBlank() }
         }.getOrNull()
     }
 
@@ -227,7 +288,7 @@ class WeatherRepository private constructor(context: Context) {
                 connectTimeout = 6000
                 readTimeout = 6000
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "CalmBuds/1.2")
+                setRequestProperty("User-Agent", "Auri/1.4")
             }
             try {
                 if (conn.responseCode in 200..299) {
@@ -269,7 +330,8 @@ class WeatherRepository private constructor(context: Context) {
             maxTempC = prefs.getInt("max_t", 26),
             conditionText = prefs.getString("cond", "晴").orEmpty(),
             iconKind = kind,
-            lastUpdatedMs = prefs.getLong("ts", 0L)
+            lastUpdatedMs = prefs.getLong("ts", 0L),
+            isApproximateLocation = prefs.getBoolean("approx", true)
         )
     }
 
@@ -283,12 +345,14 @@ class WeatherRepository private constructor(context: Context) {
             .putString("cond", s.conditionText)
             .putString("icon_kind", s.iconKind.name)
             .putLong("ts", s.lastUpdatedMs)
+            .putBoolean("approx", s.isApproximateLocation)
             .apply()
     }
 
     companion object {
         private const val PREFS_NAME = "calmbuds_weather_cache"
         private const val CACHE_TTL_MS = 20L * 60L * 1000L
+        private const val FRESH_LOC_AGE_MS = 20L * 60L * 1000L
 
         @Volatile
         private var instance: WeatherRepository? = null

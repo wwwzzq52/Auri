@@ -96,6 +96,7 @@ class MainActivity : ComponentActivity() {
             results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         ) {
             findController.startLocationUpdates()
+            weatherRepository.refreshIfStale(force = true)
         }
     }
 
@@ -185,7 +186,13 @@ class MainActivity : ComponentActivity() {
                 wearReminderState = wearReminderState,
                 liveDb = liveDb,
                 isAudioPlaying = isAudioPlaying,
-                onRefreshWeather = { weatherRepository.refreshIfStale(force = true) },
+                onRefreshWeather = {
+                    if (!weatherRepository.hasLocationPermission()) {
+                        requestLocationPermission()
+                    } else {
+                        weatherRepository.refreshIfStale(force = true)
+                    }
+                },
                 onSelectAncMode = { mode -> usageTracker.ancController.setAncMode(mode) },
                 pairing = pairing,
                 statsSnapshot = statsSnapshot,
