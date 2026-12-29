@@ -13,13 +13,13 @@
   <img src="https://img.shields.io/badge/Language-Kotlin%202.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.0" />
   <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
   <a href="https://github.com/xxxadministrator-beep/Auri/releases/latest">
-    <img src="https://img.shields.io/badge/Latest-v1.4.1-0EA5E9?style=flat-square" alt="Latest v1.4.1" />
+    <img src="https://img.shields.io/badge/Latest-v2.0.0-0EA5E9?style=flat-square" alt="Latest v2.0.0" />
   </a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/xxxadministrator-beep/Auri/releases/latest/download/Auri-v1.4.1-release.apk">
-    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20%E7%82%B9%E5%87%BB%E7%9B%B4%E6%8E%A5%E4%B8%8B%E8%BD%BD%E5%AE%89%E5%8D%93%E5%AE%89%E8%A3%85%E5%8C%85-Auri%20v1.4.1%20(2.7MB)-10B981?style=for-the-badge" alt="点击直接下载安卓安装包" />
+  <a href="https://github.com/xxxadministrator-beep/Auri/releases/latest/download/Auri-v2.0.0-release.apk">
+    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20%E7%82%B9%E5%87%BB%E7%9B%B4%E6%8E%A5%E4%B8%8B%E8%BD%BD%E5%AE%89%E5%8D%93%E5%AE%89%E8%A3%85%E5%8C%85-Auri%20v2.0.0%20(2.7MB)-10B981?style=for-the-badge" alt="点击直接下载安卓安装包" />
   </a>
   &nbsp;
   <a href="https://github.com/xxxadministrator-beep/Auri/releases/latest">
@@ -40,14 +40,14 @@
 > 不懂代码也没关系，**不需要下载源码**，直接按下面三步下载安装包即可在手机上使用！
 
 ### 第 1 步：下载安装包（二选一）
-- **最省事（点一下直接下）**：👉 [**点击这里直接下载 Auri v1.4.1 安装包（约 2.7 MB）**](https://github.com/xxxadministrator-beep/Auri/releases/latest/download/Auri-v1.4.1-release.apk)
+- **最省事（点一下直接下）**：👉 [**点击这里直接下载 Auri v2.0.0 安装包（约 2.7 MB）**](https://github.com/xxxadministrator-beep/Auri/releases/latest/download/Auri-v2.0.0-release.apk)
 - **或手动找版本页**：
   1. 点击本页面右侧（手机浏览器往下滑）的 [**Releases**](https://github.com/xxxadministrator-beep/Auri/releases/latest)；
   2. 展开下方的 **Assets** 列表；
-  3. 点击后缀为 **`.apk`** 的文件（如 `Auri-v1.4.1-release.apk`）开始下载。
+  3. 点击后缀为 **`.apk`** 的文件（如 `Auri-v2.0.0-release.apk`）开始下载。
 
 ### 第 2 步：安装到手机
-1. 下载完成后，在浏览器下载记录或手机「文件管理 → 下载」中找到 `Auri-v1.4.1-release.apk`，点击安装；
+1. 下载完成后，在浏览器下载记录或手机「文件管理 → 下载」中找到 `Auri-v2.0.0-release.apk`，点击安装；
 2. 如果手机提示 **「允许安装来自此来源的应用」** 或 **「未经应用商店检测」**，请放心选择 **「允许 / 继续安装」**——聆光是完全开源免费的个人作品，未上架商业应用商店，因此系统会有常规提示，全部源码均公开在本仓库可查。
 
 ### 第 3 步：首次打开的 3 个小设置（约 10 秒）
@@ -88,10 +88,10 @@
 - **高频声波清灰 / 排水**：内置 165Hz 低频振动排水与高频扫频清灰模式，支持双耳、仅左耳、仅右耳独立清理。
 - **低延迟零串扰直通**：针对部分 Android 机型默认通道挂载系统空间音效导致左右耳串音的问题，寻物、清灰与测听全面直连原生 48kHz 低延迟零音效通道，实现真正的单耳独立播放。
 
-### 6. 实时毛玻璃交互 & 佩戴数据可视化
-- **双主题质感**：明亮主题采用清爽高对比卡片 + 实时 GPU 28dp 高斯模糊毛玻璃悬浮底栏；深色主题保留暗夜液态玻璃光泽与微交互倾角。
-- **物理弹性手势**：底部导航栏支持按压下沉（松手回弹）与长按左右丝滑切换（配细腻震动）；多设备页面支持跟手倾斜、按滑动速度飞出补位的卡片堆叠交互。
-- **全周期佩戴统计**：本地 SQLite 离线记录每日、每周、每月与累计佩戴数据；首页配备实时天气栏与「今日佩戴时段」柱形图 + 折线图组合视图，支持按小时点选查看。
+### 6. Apple iOS 26 液态玻璃美学 & 声波涟漪交互
+- **真·AGSL 光学折射液态玻璃**：遵循 Apple iOS 26 HIG「内容层克制、浮空控件层液态玻璃」原则，明亮主题采用官方 `#F2F2F7` 分组浅灰与纯白同心圆角卡片，深色主题采用纯净 OLED 深曜黑画布；底部悬浮胶囊导航栏在 Android 13～17 上启用 **AGSL `RuntimeShader` 曲面折射透镜 + 26dp GPU 高斯模糊**，支持按压下沉（松手弹性回弹）与长按滑切震动。
+- **设备页极简「声波涟漪 / 呼吸圆环」**：以 3 圈冷冰蓝 + 低饱和蓝灰（8%～25% 透明度）极细带缺口圆弧围绕总时长做错速慢转与柔和呼吸缩放，叠加中心径向净空遮罩彻底避开文字；搭配跟手倾斜、按滑动速度飞出补位的多设备堆叠卡片。
+- **iOS Settings 缩进分组 & 全周期统计**：护耳保护与音质入口采用 Apple 标志性彩色圆角方形图标徽章、`51×31dp` 苹果绿弹性开关与缩进分割线；本地 SQLite 离线记录日/周/月/累计佩戴数据，首页配备实时 GPS 天气栏与「今日佩戴时段」柱形 + 折线组合图。
 
 ---
 
