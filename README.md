@@ -13,13 +13,13 @@
   <img src="https://img.shields.io/badge/Language-Kotlin%202.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.0" />
   <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
   <a href="https://github.com/xxxadministrator-beep/Auri/releases/latest">
-    <img src="https://img.shields.io/badge/Latest-v2.0.0-0EA5E9?style=flat-square" alt="Latest v2.0.0" />
+    <img src="https://img.shields.io/badge/Latest-v2.1.1-0EA5E9?style=flat-square" alt="Latest v2.1.1" />
   </a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/xxxadministrator-beep/Auri/releases/latest/download/Auri-v2.0.0-release.apk">
-    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20%E7%82%B9%E5%87%BB%E7%9B%B4%E6%8E%A5%E4%B8%8B%E8%BD%BD%E5%AE%89%E5%8D%93%E5%AE%89%E8%A3%85%E5%8C%85-Auri%20v2.0.0%20(2.7MB)-10B981?style=for-the-badge" alt="点击直接下载安卓安装包" />
+  <a href="https://github.com/xxxadministrator-beep/Auri/releases/latest/download/Auri-v2.1.1-release.apk">
+    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20%E7%82%B9%E5%87%BB%E7%9B%B4%E6%8E%A5%E4%B8%8B%E8%BD%BD%E5%AE%89%E5%8D%93%E5%AE%89%E8%A3%85%E5%8C%85-Auri%20v2.1.1%20(2.8MB)-10B981?style=for-the-badge" alt="点击直接下载安卓安装包" />
   </a>
   &nbsp;
   <a href="https://github.com/xxxadministrator-beep/Auri/releases/latest">
@@ -40,14 +40,14 @@
 > 不懂代码也没关系，**不需要下载源码**，直接按下面三步下载安装包即可在手机上使用！
 
 ### 第 1 步：下载安装包（二选一）
-- **最省事（点一下直接下）**：👉 [**点击这里直接下载 Auri v2.0.0 安装包（约 2.7 MB）**](https://github.com/xxxadministrator-beep/Auri/releases/latest/download/Auri-v2.0.0-release.apk)
+- **最省事（点一下直接下）**：👉 [**点击这里直接下载 Auri v2.1.1 安装包（约 2.8 MB）**](https://github.com/xxxadministrator-beep/Auri/releases/latest/download/Auri-v2.1.1-release.apk)
 - **或手动找版本页**：
   1. 点击本页面右侧（手机浏览器往下滑）的 [**Releases**](https://github.com/xxxadministrator-beep/Auri/releases/latest)；
   2. 展开下方的 **Assets** 列表；
-  3. 点击后缀为 **`.apk`** 的文件（如 `Auri-v2.0.0-release.apk`）开始下载。
+  3. 点击后缀为 **`.apk`** 的文件（如 `Auri-v2.1.1-release.apk`）开始下载。
 
 ### 第 2 步：安装到手机
-1. 下载完成后，在浏览器下载记录或手机「文件管理 → 下载」中找到 `Auri-v2.0.0-release.apk`，点击安装；
+1. 下载完成后，在浏览器下载记录或手机「文件管理 → 下载」中找到 `Auri-v2.1.1-release.apk`，点击安装；
 2. 如果手机提示 **「允许安装来自此来源的应用」** 或 **「未经应用商店检测」**，请放心选择 **「允许 / 继续安装」**——聆光是完全开源免费的个人作品，未上架商业应用商店，因此系统会有常规提示，全部源码均公开在本仓库可查。
 
 ### 第 3 步：首次打开的 3 个小设置（约 10 秒）
@@ -65,10 +65,10 @@
 
 ## 核心亮点
 
-### 1. 开盒 3D 立体弹窗 & 自定义壁纸
-- **桌面级悬浮卡片**：无需打开软件，耳机开盖/开机连上手机即在桌面或任意应用上方自动弹出电量卡片（内置 `CompanionDeviceService` 系统级伴侣唤醒与低功耗前台守护，适配 ColorOS / Android 17 后台限制）。
+### 1. 开盒 3D 立体弹窗 & 8 秒动态视频壁纸
+- **全品牌免进软件后台弹窗**：内置「系统级 `CompanionDeviceService` 零杀唤醒 + 静态广播冷启守护 + 划卡保活 + 品牌直达自启动引导（小米 / OPPO / 真我 / 一加 / vivo / 华为 / 荣耀 / 三星）+ 严格 ROM 顶部横幅兜底」五层引擎，单次连接只弹一次，不重复打扰。
 - **真 3D 立体旋转模型**：内置实时光照与三维网格渲染器，根据耳机形态自动匹配头戴式、入耳式或充电盒模型，支持平滑自转与手指拖动旋转。
-- **自定义弹窗壁纸**：支持从系统相册挑选任意图片作为弹窗背景，自动等比裁剪至标准卡片尺寸并可自由调节暗度遮罩。
+- **自定义图片 & ≤8 秒视频壁纸**：支持相册选图或选视频作为弹窗背景，视频自动无损截取前 8 秒并静音居中裁剪循环播放，自适应弹窗卡片尺寸不拉伸。
 
 ### 2. 五重协议精准读电量 & 硬件降噪切换
 - **多协议电量采集**：聚合标准 BLE GATT Battery Service (`0x180F`/`0x2A19`)、BLE 广播报文解析、HFP 厂商指令（`+IPHONEACCEV` / `+XEVENT`）、Android Metadata 分耳字段与系统广播，尽可能读取左耳 / 右耳 / 充电盒电量，填补部分手机原生状态栏不显示耳机电量的空白。
@@ -88,10 +88,10 @@
 - **高频声波清灰 / 排水**：内置 165Hz 低频振动排水与高频扫频清灰模式，支持双耳、仅左耳、仅右耳独立清理。
 - **低延迟零串扰直通**：针对部分 Android 机型默认通道挂载系统空间音效导致左右耳串音的问题，寻物、清灰与测听全面直连原生 48kHz 低延迟零音效通道，实现真正的单耳独立播放。
 
-### 6. Apple iOS 26 液态玻璃美学 & 声波涟漪交互
-- **真·AGSL 光学折射液态玻璃**：遵循 Apple iOS 26 HIG「内容层克制、浮空控件层液态玻璃」原则，明亮主题采用官方 `#F2F2F7` 分组浅灰与纯白同心圆角卡片，深色主题采用纯净 OLED 深曜黑画布；底部悬浮胶囊导航栏在 Android 13～17 上启用 **AGSL `RuntimeShader` 曲面折射透镜 + 26dp GPU 高斯模糊**，支持按压下沉（松手弹性回弹）与长按滑切震动。
-- **设备页极简「声波涟漪 / 呼吸圆环」**：以 3 圈冷冰蓝 + 低饱和蓝灰（8%～25% 透明度）极细带缺口圆弧围绕总时长做错速慢转与柔和呼吸缩放，叠加中心径向净空遮罩彻底避开文字；搭配跟手倾斜、按滑动速度飞出补位的多设备堆叠卡片。
-- **iOS Settings 缩进分组 & 全周期统计**：护耳保护与音质入口采用 Apple 标志性彩色圆角方形图标徽章、`51×31dp` 苹果绿弹性开关与缩进分割线；本地 SQLite 离线记录日/周/月/累计佩戴数据，首页配备实时 GPS 天气栏与「今日佩戴时段」柱形 + 折线组合图。
+### 6. Apple iOS 26 液态玻璃美学 & 极光能量光环交互
+- **真·AGSL 光学折射液态玻璃**：遵循 Apple iOS 26 HIG「内容层克制、浮空控件层液态玻璃」原则，全站统一克制蓝调图标，底部极简纯图标悬浮胶囊（左设备 · 中今天 · 右统计，默认打开「今天」）在 Android 13～17 上启用 **AGSL `RuntimeShader` 曲面折射透镜 + 28dp GPU 高斯模糊**，支持按压下沉与松手静音弹性回弹。
+- **设备页交互式「极光能量光环」**：基于 GPU 着色器绘制钴蓝 / 电光紫 / 兰花粉交织的流体能量光环，手指轻触、拖动或下方甩卡切换设备时迸发暖琥珀金流光与星尘微粒；搭配跟手倾斜、按滑动速度飞出补位的多设备堆叠卡片。
+- **全周期数据可视化**：本地 SQLite 离线记录日 / 周 / 月 / 累计佩戴数据，首页配备实时 GPS 天气栏与「今日佩戴时段」柱形 + 折线组合图（未佩戴时段不可误触），统计页新增「本周佩戴时长」交互式双色平滑贝塞尔折线图。
 
 ---
 
