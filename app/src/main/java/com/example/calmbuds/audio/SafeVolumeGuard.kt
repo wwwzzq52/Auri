@@ -15,9 +15,16 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 data class SafeVolumeGuardState(
@@ -33,14 +40,13 @@ data class SafeVolumeGuardState(
 )
 
 /**
- * Enforces a real, immediate hardware media volume ceiling whenever a Bluetooth headset is the
- * active audio output device:
- * 1. Staggered multi-stage enforcement burst on headset connection (defeats Android A2DP volume
- *    restore & delayed AVRCP Absolute Volume handshakes that occur 300ms-3500ms after ACL/HFP).
- * 2. Real-time interception via VOLUME_CHANGED_ACTION + STREAM_DEVICES_CHANGED_ACTION +
- *    Settings.System ContentObserver + AudioDeviceCallback so raising volume past the limit while
- *    connected immediately snaps back to the safe ceiling.
- * 3. Automatically yields while FindEarbudsController is actively ringing at max volume.
+ * Dual-layer hard Bluetooth media volume ceiling:
+ * 1. Hardware layer: immediately snaps STREAM_MUSIC back down to capSteps on VOLUME_CHANGED,
+ *    ContentObserver, active watchdog polling (120 ms while music is playing / 400 ms idle),
+ *    and staggered post-connect / post-clamp bounce-back checks (+60 ms / +160 ms).
+ * 2. Acoustic digital layer: the instant curVol exceeds capSteps, applies negative digital
+ *    pre-amp attenuation (up to -36 dB) through EqualizerManager so the song CANNOT crescendo
+ *    upward even during brief AVRCP Absolute Volume hardware races!
  */
 class SafeVolumeGuard private constructor(context: Context) {
 
@@ -48,6 +54,7 @@ class SafeVolumeGuard private constructor(context: Context) {
     private val audioManager = appContext.getSystemService(AudioManager::class.java)
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val _state = MutableStateFlow(readSnapshot(lastClampedMs = 0L, fromPct = 0, count = 0))
     val state: StateFlow<SafeVolumeGuardState> = _state.asStateFlow()
@@ -58,11 +65,10 @@ class SafeVolumeGuard private constructor(context: Context) {
     private var audioCallbackRegistered = false
     @Volatile
     private var audioCallbackReadyAtMs: Long = 0L
+    @Volatile
+    private var lastUiShownMs: Long = 0L
 
-    @Volatile
-    private var lastSelfClampMs: Long = 0L
-    @Volatile
-    private var lastSelfClampTarget: Int = -1
+    private var watchdogJob: Job? = null
     private var burstRunnables: MutableList<Runnable> = mutableListOf()
 
     private val volumeReceiver = object : BroadcastReceiver() {
@@ -72,24 +78,32 @@ class SafeVolumeGuard private constructor(context: Context) {
                     val stream = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1)
                     if (stream != AudioManager.STREAM_MUSIC) return
                     val newVal = intent.getIntExtra(EXTRA_VOLUME_STREAM_VALUE, -1)
-                    val now = System.currentTimeMillis()
-                    if (newVal == lastSelfClampTarget && now - lastSelfClampMs < 280L) {
+                    val am = audioManager ?: return
+                    val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                    val capSteps = ((maxVol * getCapPercent()) / 100).coerceIn(1, maxVol)
+                    // NEVER suppress clamping when volume exceeds ceiling!
+                    if (newVal > capSteps || am.getStreamVolume(AudioManager.STREAM_MUSIC) > capSteps) {
+                        enforceIfNeeded(reason = "VOLUME_CHANGED", showSystemUi = true)
+                    } else {
+                        resetDigitalSafetyCut()
                         refreshStateOnly()
-                        return
                     }
-                    enforceIfNeeded(reason = "VOLUME_CHANGED", showSystemUi = true)
                 }
                 ACTION_STREAM_DEVICES_CHANGED -> {
                     val stream = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1)
                     if (stream == AudioManager.STREAM_MUSIC || stream == -1) {
+                        updateWatchdogState()
                         if (isBluetoothMusicOutputActive()) {
                             enforceOnConnect("STREAM_DEVICES_CHANGED")
                         } else {
+                            resetDigitalSafetyCut()
                             refreshStateOnly()
                         }
                     }
                 }
                 AudioManager.ACTION_AUDIO_BECOMING_NOISY -> {
+                    resetDigitalSafetyCut()
+                    updateWatchdogState()
                     refreshStateOnly()
                 }
             }
@@ -98,18 +112,21 @@ class SafeVolumeGuard private constructor(context: Context) {
 
     private val volumeObserver = object : ContentObserver(mainHandler) {
         override fun onChange(selfChange: Boolean, uri: android.net.Uri?) {
-            // Skip unrelated Settings.System changes (e.g. screen brightness) to save battery
             val path = uri?.lastPathSegment.orEmpty()
             if (path.isNotEmpty() && !path.contains("volume", ignoreCase = true)) return
-            val now = System.currentTimeMillis()
-            if (now - lastSelfClampMs < 280L) return
-            if (!isBluetoothMusicOutputActive()) return
-            enforceIfNeeded(reason = "SETTINGS_OBSERVER", showSystemUi = false)
+            if (!isEnabled() || !isBluetoothMusicOutputActive()) return
+            val am = audioManager ?: return
+            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val capSteps = ((maxVol * getCapPercent()) / 100).coerceIn(1, maxVol)
+            if (am.getStreamVolume(AudioManager.STREAM_MUSIC) > capSteps) {
+                enforceIfNeeded(reason = "SETTINGS_OBSERVER", showSystemUi = false)
+            }
         }
     }
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+            updateWatchdogState()
             val hasBtSink = addedDevices.any { it.isSink && it.isBluetoothOutputType() }
             if (hasBtSink && System.currentTimeMillis() >= audioCallbackReadyAtMs) {
                 enforceOnConnect("AUDIO_DEVICE_ADDED")
@@ -119,12 +136,17 @@ class SafeVolumeGuard private constructor(context: Context) {
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            updateWatchdogState()
+            if (!isBluetoothMusicOutputActive()) {
+                resetDigitalSafetyCut()
+            }
             refreshStateOnly()
         }
     }
 
     fun start() {
         if (started) {
+            updateWatchdogState()
             refreshStateOnly()
             return
         }
@@ -166,21 +188,48 @@ class SafeVolumeGuard private constructor(context: Context) {
             }
         }
 
+        updateWatchdogState()
         refreshStateOnly()
         if (isBluetoothMusicOutputActive()) {
             enforceIfNeeded(reason = "START", showSystemUi = false)
         }
     }
 
+    @Synchronized
+    private fun updateWatchdogState() {
+        val shouldRun = isEnabled() && isBluetoothMusicOutputActive()
+        if (!shouldRun) {
+            watchdogJob?.cancel()
+            watchdogJob = null
+            resetDigitalSafetyCut()
+            return
+        }
+        if (watchdogJob?.isActive == true) return
+        watchdogJob = scope.launch {
+            while (isActive) {
+                if (!isEnabled() || !isBluetoothMusicOutputActive()) {
+                    resetDigitalSafetyCut()
+                    break
+                }
+                enforceIfNeeded(reason = "WATCHDOG", showSystemUi = false)
+                val playing = runCatching { audioManager?.isMusicActive == true }.getOrDefault(false)
+                delay(if (playing) WATCHDOG_PLAYING_MS else WATCHDOG_IDLE_MS)
+            }
+        }
+    }
+
     fun isEnabled(): Boolean = prefs.getBoolean(KEY_ENABLED, true)
 
-    fun getCapPercent(): Int = prefs.getInt(KEY_PERCENT, DEFAULT_CAP_PERCENT).coerceIn(MIN_CAP_PERCENT, MAX_CAP_PERCENT)
+    fun getCapPercent(): Int = prefs.getInt(KEY_PERCENT, DEFAULT_CAP_PERCENT)
+        .coerceIn(MIN_CAP_PERCENT, MAX_CAP_PERCENT)
 
     fun setEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
+        updateWatchdogState()
         if (enabled) {
             enforceIfNeeded(reason = "USER_ENABLE", showSystemUi = true)
         } else {
+            resetDigitalSafetyCut()
             refreshStateOnly()
         }
     }
@@ -188,22 +237,18 @@ class SafeVolumeGuard private constructor(context: Context) {
     fun setCapPercent(percent: Int) {
         val clamped = percent.coerceIn(MIN_CAP_PERCENT, MAX_CAP_PERCENT)
         prefs.edit().putInt(KEY_PERCENT, clamped).apply()
+        updateWatchdogState()
         if (isEnabled()) {
             enforceIfNeeded(reason = "USER_SLIDER", showSystemUi = true)
         } else {
+            resetDigitalSafetyCut()
             refreshStateOnly()
         }
     }
 
-    /**
-     * Launches a staggered multi-stage volume guard burst right after Bluetooth headset connect
-     * so we reliably catch:
-     * - Delayed A2DP routing switch (often 400-1000ms after ACL_CONNECTED)
-     * - Android AudioService per-device volume restoration
-     * - Delayed AVRCP Absolute Volume sync from earbuds (up to ~3s after connect)
-     */
     fun enforceOnConnect(reason: String) {
         start()
+        updateWatchdogState()
         mainHandler.post {
             burstRunnables.forEach { mainHandler.removeCallbacks(it) }
             burstRunnables.clear()
@@ -238,6 +283,7 @@ class SafeVolumeGuard private constructor(context: Context) {
             AcousticCleanerController.isCleaningGlobally ||
             HearingTestEngine.isTestingGlobally
         ) {
+            resetDigitalSafetyCut()
             _state.value = readSnapshot(
                 lastClampedMs = _state.value.lastClampedMs,
                 fromPct = _state.value.lastClampedFromPercent,
@@ -251,9 +297,18 @@ class SafeVolumeGuard private constructor(context: Context) {
         if (curVol > capSteps) {
             val fromPct = (curVol * 100f / maxVol).roundToInt().coerceIn(0, 100)
             val now = System.currentTimeMillis()
-            lastSelfClampMs = now
-            lastSelfClampTarget = capSteps
-            val flags = if (showSystemUi) AudioManager.FLAG_SHOW_UI else 0
+            val excessSteps = (curVol - capSteps).coerceAtLeast(1)
+
+            // 1. Acoustic digital pre-amp clamp immediately kills upward loudness spikes during AVRCP race
+            val digitalCutDb = -(excessSteps * 4.0f).coerceAtMost(36f)
+            runCatching {
+                EqualizerManager.getInstance(appContext).setSafetyAttenuationDb(digitalCutDb)
+            }
+
+            // 2. Hardware volume snap-back (rate-limit system volume UI flag to avoid flicker)
+            val allowUi = showSystemUi && (now - lastUiShownMs >= 1500L)
+            if (allowUi) lastUiShownMs = now
+            val flags = if (allowUi) AudioManager.FLAG_SHOW_UI else 0
             val ok = runCatching {
                 am.setStreamVolume(AudioManager.STREAM_MUSIC, capSteps, flags)
                 true
@@ -261,8 +316,12 @@ class SafeVolumeGuard private constructor(context: Context) {
                 Log.w(TAG, "setStreamVolume failed ($reason)", err)
             }.getOrDefault(false)
 
+            // 3. Re-verify rapidly against delayed AVRCP Absolute Volume bounce-back from earbuds
+            mainHandler.postDelayed({ verifyBounceBack() }, 60L)
+            mainHandler.postDelayed({ verifyBounceBack() }, 160L)
+
             if (ok) {
-                Log.i(TAG, "Clamped BT STREAM_MUSIC $curVol -> $capSteps / $maxVol (cap=$capPercent%, reason=$reason)")
+                Log.i(TAG, "Clamped BT STREAM_MUSIC $curVol -> $capSteps / $maxVol (cut=${digitalCutDb}dB, cap=$capPercent%, reason=$reason)")
                 _state.value = readSnapshot(
                     lastClampedMs = now,
                     fromPct = fromPct,
@@ -271,6 +330,8 @@ class SafeVolumeGuard private constructor(context: Context) {
                 )
                 return true
             }
+        } else {
+            resetDigitalSafetyCut()
         }
 
         _state.value = readSnapshot(
@@ -282,7 +343,35 @@ class SafeVolumeGuard private constructor(context: Context) {
         return false
     }
 
+    private fun verifyBounceBack() {
+        val am = audioManager ?: return
+        if (!isEnabled() || !isBluetoothMusicOutputActive()) {
+            resetDigitalSafetyCut()
+            return
+        }
+        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val capSteps = ((maxVol * getCapPercent()) / 100).coerceIn(1, maxVol)
+        val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (curVol > capSteps) {
+            val excessSteps = (curVol - capSteps).coerceAtLeast(1)
+            runCatching {
+                EqualizerManager.getInstance(appContext)
+                    .setSafetyAttenuationDb(-(excessSteps * 4.0f).coerceAtMost(36f))
+            }
+            runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, capSteps, 0) }
+        } else {
+            resetDigitalSafetyCut()
+        }
+    }
+
+    private fun resetDigitalSafetyCut() {
+        runCatching {
+            EqualizerManager.getInstance(appContext).setSafetyAttenuationDb(0f)
+        }
+    }
+
     fun refreshStateOnly() {
+        updateWatchdogState()
         _state.value = readSnapshot(
             lastClampedMs = _state.value.lastClampedMs,
             fromPct = _state.value.lastClampedFromPercent,
@@ -347,6 +436,8 @@ class SafeVolumeGuard private constructor(context: Context) {
         private const val DEFAULT_CAP_PERCENT = 60
         const val MIN_CAP_PERCENT = 15
         const val MAX_CAP_PERCENT = 95
+        private const val WATCHDOG_PLAYING_MS = 120L
+        private const val WATCHDOG_IDLE_MS = 400L
 
         private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
         private const val ACTION_STREAM_DEVICES_CHANGED = "android.media.STREAM_DEVICES_CHANGED_ACTION"

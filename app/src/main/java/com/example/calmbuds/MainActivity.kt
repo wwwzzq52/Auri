@@ -34,10 +34,12 @@ import com.example.calmbuds.bluetooth.CompanionPresenceManager
 import com.example.calmbuds.bluetooth.OemAutoStartHelper
 import com.example.calmbuds.data.HeadsetUsageTracker
 import com.example.calmbuds.data.WeatherRepository
+import com.example.calmbuds.service.DeviceOrbMediaStore
 import com.example.calmbuds.service.HeadsetPopupListenerService
 import com.example.calmbuds.service.PopupWallpaperStore
 import com.example.calmbuds.service.TaskReminderScheduler
 import com.example.calmbuds.ui.CalmBudsApp
+import com.example.calmbuds.ui.components.DeviceOrbStyle
 import com.example.calmbuds.ui.components.DeviceOrbStyleStore
 import com.example.calmbuds.ui.theme.AppThemeMode
 import com.example.calmbuds.ui.theme.ThemePreferenceStore
@@ -142,6 +144,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val customOrbMediaPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            Toast.makeText(this, "正在导入自定义光效动画…", Toast.LENGTH_SHORT).show()
+            lifecycleScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    DeviceOrbMediaStore.saveFromUri(applicationContext, uri)
+                }
+                if (ok) {
+                    DeviceOrbStyleStore.select(applicationContext, DeviceOrbStyle.CUSTOM)
+                }
+                Toast.makeText(
+                    this@MainActivity,
+                    if (ok) "已设置自定义设备光效动画（静音循环）" else "导入失败，请选择常见 MP4 视频或图片",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     private val calendarPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
@@ -165,6 +188,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         ThemePreferenceStore.init(applicationContext)
         DeviceOrbStyleStore.init(applicationContext)
+        DeviceOrbMediaStore.init(applicationContext)
         val initialDark = ThemePreferenceStore.isDarkNow(this)
         applySystemBarStyle(initialDark)
         super.onCreate(savedInstanceState)
@@ -244,12 +268,35 @@ class MainActivity : ComponentActivity() {
                 onRefreshCalendar = { calendarRepo.refresh() },
                 onCreateTaskReminder = { title, note, eventMs, beforeMin, syncCal ->
                     requestNotificationPermissionIfNeeded()
-                    val ok = calendarRepo.addTaskReminder(title, note, eventMs, beforeMin, syncCal)
+                    val result = calendarRepo.addTaskReminder(title, note, eventMs, beforeMin, syncCal)
+                    val msg = when {
+                        !result.saved -> "创建失败，请检查标题"
+                        result.syncedCalendarEventId != null ->
+                            "已设置提醒，并同步至系统日历「${result.syncedCalendarName ?: "日历"}」"
+                        syncCal && !result.syncError.isNullOrBlank() ->
+                            "已设置本地提醒（日历同步失败：${result.syncError}）"
+                        else -> "已保存提醒，到点将响铃通知"
+                    }
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                },
+                onTestTaskReminder = {
+                    requestNotificationPermissionIfNeeded()
+                    TaskReminderScheduler.scheduleQuickTest(applicationContext, delaySeconds = 8)
                     Toast.makeText(
                         this,
-                        if (ok) "已保存提醒${if (syncCal && calendarRepo.hasWritePermission()) "并同步至系统日历" else ""}" else "创建失败，请检查标题",
-                        Toast.LENGTH_SHORT
+                        "已安排 8 秒后测试提醒！现在按桌面键退出或锁屏即可验证后台送达",
+                        Toast.LENGTH_LONG
                     ).show()
+                },
+                onOpenSystemCalendarEvent = { eventId ->
+                    val uri = android.content.ContentUris.withAppendedId(
+                        android.provider.CalendarContract.Events.CONTENT_URI,
+                        eventId
+                    )
+                    val intent = Intent(Intent.ACTION_VIEW, uri)
+                    runCatching { startActivity(intent) }.onFailure {
+                        Toast.makeText(this, "未找到可打开该日程的系统日历应用", Toast.LENGTH_SHORT).show()
+                    }
                 },
                 onToggleTaskCompleted = { id, done -> calendarRepo.setTaskCompleted(id, done) },
                 onDeleteTaskReminder = { id -> calendarRepo.deleteTaskReminder(id) },
@@ -257,6 +304,13 @@ class MainActivity : ComponentActivity() {
                     requestNotificationPermissionIfNeeded()
                     calendarRepo.remindForSystemEvent(ev, 10)
                     Toast.makeText(this, "已为「${ev.title}」开启提前 10 分钟提醒", Toast.LENGTH_SHORT).show()
+                },
+                onPickCustomOrbMedia = {
+                    runCatching { customOrbMediaPickerLauncher.launch(arrayOf("video/*", "image/*")) }
+                },
+                onDeleteDevices = { ids ->
+                    repo.deleteDevices(ids)
+                    Toast.makeText(this, "已删除 ${ids.size} 台设备及其记录", Toast.LENGTH_SHORT).show()
                 },
                 onSelectStatsPeriod = repo::setStatsPeriod,
                 onSelectDevicesPeriod = repo::setDevicesPeriod,
@@ -460,8 +514,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun ensurePopupListenerRunning() {
-        if (!usageTracker.repository.isConnectPopupEnabled()) return
-        if (!Settings.canDrawOverlays(this)) return
+        val wantPopup = usageTracker.repository.isConnectPopupEnabled() && Settings.canDrawOverlays(this)
+        val wantSafeGuard = usageTracker.repository.isConnectSafeGuardEnabled()
+        if (!wantPopup && !wantSafeGuard) return
         if (!usageTracker.headsetMonitor.hasConnectPermission()) return
         if (HeadsetPopupListenerService.isRunning.value) return
         val intent = Intent(this, HeadsetPopupListenerService::class.java).apply {

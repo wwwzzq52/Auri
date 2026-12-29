@@ -90,6 +90,8 @@ fun StatsTab(
     onRequestCalendarPermission: () -> Unit,
     onRefreshCalendar: () -> Unit,
     onOpenNewReminder: () -> Unit,
+    onTestTaskReminder: () -> Unit,
+    onOpenSystemCalendarEvent: (Long) -> Unit,
     onToggleTaskCompleted: (Long, Boolean) -> Unit,
     onDeleteTaskReminder: (Long) -> Unit,
     onRemindSystemEvent: (CalendarEventItem) -> Unit,
@@ -139,6 +141,8 @@ fun StatsTab(
                 onRequestCalendarPermission = onRequestCalendarPermission,
                 onRefreshCalendar = onRefreshCalendar,
                 onOpenNewReminder = onOpenNewReminder,
+                onTestTaskReminder = onTestTaskReminder,
+                onOpenSystemCalendarEvent = onOpenSystemCalendarEvent,
                 onToggleTaskCompleted = onToggleTaskCompleted,
                 onDeleteTaskReminder = onDeleteTaskReminder,
                 onRemindSystemEvent = onRemindSystemEvent
@@ -1063,6 +1067,8 @@ private fun CalendarScheduleCard(
     onRequestCalendarPermission: () -> Unit,
     onRefreshCalendar: () -> Unit,
     onOpenNewReminder: () -> Unit,
+    onTestTaskReminder: () -> Unit,
+    onOpenSystemCalendarEvent: (Long) -> Unit,
     onToggleTaskCompleted: (Long, Boolean) -> Unit,
     onDeleteTaskReminder: (Long) -> Unit,
     onRemindSystemEvent: (CalendarEventItem) -> Unit
@@ -1105,17 +1111,33 @@ private fun CalendarScheduleCard(
                 title = "日程与提醒 · $todayLabel",
                 icon = { CalendarIcon(CalmColors.AccentBlue) },
                 trailing = {
-                    if (calendarState.hasCalendarPermission) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = if (calendarState.isLoading) "同步中…" else "刷新",
-                            color = CalmColors.AccentBlue,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
+                            text = "8秒测试",
+                            color = CalmColors.SafeGreen,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onRefreshCalendar)
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .background(CalmColors.SafeGreen.copy(alpha = 0.14f))
+                                .clickable(onClick = onTestTaskReminder)
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
                         )
+                        if (calendarState.hasCalendarPermission) {
+                            Text(
+                                text = if (calendarState.isLoading) "同步中…" else "刷新",
+                                color = CalmColors.AccentBlue,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onRefreshCalendar)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
             )
@@ -1229,6 +1251,9 @@ private fun CalendarScheduleCard(
                             reminder = rem,
                             timeLabel = formatScheduleTime(rem.eventTimeMs),
                             onToggle = { onToggleTaskCompleted(rem.id, !rem.isCompleted) },
+                            onOpenCalendar = rem.syncedCalendarEventId?.let { eid ->
+                                { onOpenSystemCalendarEvent(eid) }
+                            },
                             onDelete = { onDeleteTaskReminder(rem.id) }
                         )
                     }
@@ -1266,6 +1291,7 @@ private fun TaskReminderRow(
     reminder: UserTaskReminder,
     timeLabel: String,
     onToggle: () -> Unit,
+    onOpenCalendar: (() -> Unit)?,
     onDelete: () -> Unit
 ) {
     Row(
@@ -1301,18 +1327,34 @@ private fun TaskReminderRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            val sub = buildString {
-                append(timeLabel)
-                if (reminder.remindBeforeMinutes > 0) append(" · 提前${reminder.remindBeforeMinutes}分")
-                if (reminder.syncedCalendarEventId != null) append(" · 已同步日历")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val sub = buildString {
+                    append(timeLabel)
+                    if (reminder.remindBeforeMinutes > 0) append(" · 提前${reminder.remindBeforeMinutes}分")
+                }
+                Text(
+                    text = sub,
+                    color = CalmColors.TextSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (onOpenCalendar != null) {
+                    Text(
+                        text = "已同步日历·查看",
+                        color = CalmColors.AccentBlue,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onOpenCalendar)
+                            .padding(horizontal = 3.dp, vertical = 1.dp)
+                    )
+                }
             }
-            Text(
-                text = sub,
-                color = CalmColors.TextSecondary,
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
         Text(
             text = "删除",

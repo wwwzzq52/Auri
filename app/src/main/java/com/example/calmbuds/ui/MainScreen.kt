@@ -73,9 +73,13 @@ fun CalmBudsApp(
     onRequestCalendarPermission: () -> Unit,
     onRefreshCalendar: () -> Unit,
     onCreateTaskReminder: (String, String, Long, Int, Boolean) -> Unit,
+    onTestTaskReminder: () -> Unit,
+    onOpenSystemCalendarEvent: (Long) -> Unit,
     onToggleTaskCompleted: (Long, Boolean) -> Unit,
     onDeleteTaskReminder: (Long) -> Unit,
     onRemindSystemEvent: (CalendarEventItem) -> Unit,
+    onPickCustomOrbMedia: () -> Unit,
+    onDeleteDevices: (Set<String>) -> Unit,
     onSelectStatsPeriod: (StatsPeriod) -> Unit,
     onSelectDevicesPeriod: (StatsPeriod) -> Unit,
     onRequestBluetoothPermission: () -> Unit,
@@ -236,6 +240,8 @@ fun CalmBudsApp(
                                     onRequestCalendarPermission = onRequestCalendarPermission,
                                     onRefreshCalendar = onRefreshCalendar,
                                     onOpenNewReminder = { showNewReminder = true },
+                                    onTestTaskReminder = onTestTaskReminder,
+                                    onOpenSystemCalendarEvent = onOpenSystemCalendarEvent,
                                     onToggleTaskCompleted = onToggleTaskCompleted,
                                     onDeleteTaskReminder = onDeleteTaskReminder,
                                     onRemindSystemEvent = onRemindSystemEvent,
@@ -249,7 +255,8 @@ fun CalmBudsApp(
                                     onOpenSortAndMerge = { showSortMerge = true },
                                     onDeviceClick = { stat -> detailDeviceId = stat.device.id },
                                     onDeviceLongClick = { stat -> manageDeviceId = stat.device.id },
-                                    onAddDeviceClick = { showPairing = true }
+                                    onAddDeviceClick = { showPairing = true },
+                                    onPickCustomOrbMedia = onPickCustomOrbMedia
                                 )
                             }
                         }
@@ -304,10 +311,12 @@ fun CalmBudsApp(
                 if (showSortMerge) {
                     SortAndMergeSheet(
                         stats = devicesSnapshot,
+                        connectedDeviceAddress = headset.deviceAddress.takeIf { headset.isConnected },
                         onSelectSortMode = onSelectSortMode,
                         onMoveDevice = onMoveDevice,
                         onMergeDevices = onMergeDevices,
                         onUnmergeDevice = onUnmergeDevice,
+                        onDeleteDevices = onDeleteDevices,
                         onDismiss = { showSortMerge = false }
                     )
                 }

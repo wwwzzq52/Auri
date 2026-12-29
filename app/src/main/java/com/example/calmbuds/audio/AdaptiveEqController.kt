@@ -65,7 +65,8 @@ class AdaptiveEqController(
     fun applyFittedStereoCurve(
         curve: RbjPeqCurveFitter.FittedStereoCurve,
         channelBalance: Float,
-        enabled: Boolean
+        enabled: Boolean,
+        extraAttenuationDb: Float = 0f
     ) {
         if (!enabled) {
             release()
@@ -94,12 +95,13 @@ class AdaptiveEqController(
                     }
                 }
 
-                // Pure digital anti-clipping (-G_max) + non-boosting balance attenuation (up to -12 dB)
+                // Pure digital anti-clipping (-G_max) + non-boosting balance attenuation + hard safety clamp
                 val bal = channelBalance.coerceIn(-1f, 1f)
                 val leftBalAtten = if (bal > 0f) -bal * 12f else 0f
                 val rightBalAtten = if (bal < 0f) bal * 12f else 0f
-                val leftInGain = (curve.preAmpCutDb + leftBalAtten).coerceIn(-24f, 0f)
-                val rightInGain = (curve.preAmpCutDb + rightBalAtten).coerceIn(-24f, 0f)
+                val safetyCut = extraAttenuationDb.coerceIn(-36f, 0f)
+                val leftInGain = (curve.preAmpCutDb + leftBalAtten + safetyCut).coerceIn(-36f, 0f)
+                val rightInGain = (curve.preAmpCutDb + rightBalAtten + safetyCut).coerceIn(-36f, 0f)
 
                 val limiter = DynamicsProcessing.Limiter(
                     true,     // inUse
@@ -259,6 +261,8 @@ class EqualizerManager private constructor(context: Context) {
     private var debouncedApplyJob: Job? = null
     private val bypassLock = Any()
     private val bypassReasons = mutableSetOf<String>()
+    @Volatile
+    private var safetyAttenuationDb: Float = 0f
     private var sessionReceiverRegistered = false
 
     private val _uiState = MutableStateFlow(loadInitialState())
@@ -321,6 +325,17 @@ class EqualizerManager private constructor(context: Context) {
             if (bypassed) bypassReasons.add(reason) else bypassReasons.remove(reason)
         }
         if (changed) scheduleApply(immediate = true)
+    }
+
+    /**
+     * Immediate digital safety attenuation (up to -36 dB) driven by SafeVolumeGuard whenever
+     * hardware volume briefly climbs past the user's ceiling before setStreamVolume snaps it back.
+     */
+    fun setSafetyAttenuationDb(attenuationDb: Float) {
+        val clamped = attenuationDb.coerceIn(-36f, 0f)
+        if (abs(safetyAttenuationDb - clamped) < 0.1f) return
+        safetyAttenuationDb = clamped
+        scheduleApply(immediate = true)
     }
 
     private fun isTemporarilyBypassed(): Boolean = synchronized(bypassLock) {
@@ -417,7 +432,8 @@ class EqualizerManager private constructor(context: Context) {
             state.hearingProfile.strengthPercent > 0
         val hasBalance = abs(state.channelBalance) >= 0.04f
         val hasSpatial = state.spatialMode != SpatialAudioMode.OFF
-        return !hasManualEq && !hasHearing && !hasBalance && !hasSpatial
+        val hasSafetyCut = safetyAttenuationDb < -0.1f
+        return !hasManualEq && !hasHearing && !hasBalance && !hasSpatial && !hasSafetyCut
     }
 
     private fun shouldEngineRun(state: EqUiState): Boolean {
@@ -460,7 +476,7 @@ class EqualizerManager private constructor(context: Context) {
         val state = _uiState.value
         val active = shouldEngineRun(state)
         val curve = buildCurrentCurve(state)
-        ctrl.applyFittedStereoCurve(curve, state.channelBalance, active)
+        ctrl.applyFittedStereoCurve(curve, state.channelBalance, active, safetyAttenuationDb)
     }
 
     private fun applyAll() {
@@ -468,17 +484,18 @@ class EqualizerManager private constructor(context: Context) {
         val state = _uiState.value
         val active = shouldEngineRun(state)
         val curve = buildCurrentCurve(state)
+        val safetyCut = safetyAttenuationDb
 
         // Apply to every dynamically bound third-party player session
         sessionControllers.values.forEach { ctrl ->
-            ctrl.applyFittedStereoCurve(curve, state.channelBalance, active)
+            ctrl.applyFittedStereoCurve(curve, state.channelBalance, active, safetyCut)
         }
 
         // Apply or release optional session 0 global compatibility fallback
         val useGlobal = active && state.globalFallbackEnabled && sessionControllers.isEmpty()
         if (useGlobal) {
             val g = globalFallbackController ?: AdaptiveEqController(0).also { globalFallbackController = it }
-            g.applyFittedStereoCurve(curve, state.channelBalance, true)
+            g.applyFittedStereoCurve(curve, state.channelBalance, true, safetyCut)
         } else {
             globalFallbackController?.release()
             globalFallbackController = null

@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
@@ -30,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -360,19 +363,26 @@ fun DeviceManageSheet(
 @Composable
 fun SortAndMergeSheet(
     stats: StatsSnapshot,
+    connectedDeviceAddress: String? = null,
     onSelectSortMode: (DeviceSortMode) -> Unit,
     onMoveDevice: (String, Boolean) -> Unit,
     onMergeDevices: (sourceId: String, targetId: String) -> Unit,
     onUnmergeDevice: (sourceId: String) -> Unit,
+    onDeleteDevices: (Set<String>) -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    val rootDevices = stats.devicesSorted.map { it.device }
+    val rootStats = stats.devicesSorted
+    val rootDevices = rootStats.map { it.device }
+    val allDevices = stats.allDevices
+    var tabIndex by remember { mutableIntStateOf(0) } // 0=排序与合并, 1=批量删除
     var selectedSource by remember { mutableStateOf<String?>(null) }
     var selectedTarget by remember { mutableStateOf<String?>(null) }
+    var selectedDeleteIds by remember(allDevices) { mutableStateOf<Set<String>>(emptySet()) }
+    var confirmBatchDelete by remember { mutableStateOf(false) }
 
     RubberBandBottomSheet(
         onDismiss = onDismiss,
-        initialFraction = 0.72f
+        initialFraction = 0.78f
     ) {
         LazyColumn(
             modifier = Modifier
@@ -382,8 +392,176 @@ fun SortAndMergeSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Text("排序与合并", color = CalmColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("管理设备", color = CalmColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    GlassSlidingSegmentedControl(
+                        items = listOf("排序与合并", "批量删除"),
+                        selectedIndex = tabIndex,
+                        onSelectIndex = {
+                            tabIndex = it
+                            confirmBatchDelete = false
+                        },
+                        height = 38.dp,
+                        fontSize = 13.sp
+                    )
+                }
             }
+
+            if (tabIndex == 1) {
+                item {
+                    val allIds = allDevices.map { it.id }.toSet()
+                    val allSelected = allIds.isNotEmpty() && selectedDeleteIds.size == allIds.size
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "已选 ${selectedDeleteIds.size} / ${allDevices.size} 台设备",
+                            color = CalmColors.TextSecondary,
+                            fontSize = 12.5.sp
+                        )
+                        if (allDevices.isNotEmpty()) {
+                            TextButton(
+                                onClick = {
+                                    confirmBatchDelete = false
+                                    selectedDeleteIds = if (allSelected) emptySet() else allIds
+                                }
+                            ) {
+                                Text(
+                                    text = if (allSelected) "取消全选" else "全选",
+                                    color = CalmColors.AccentBlue,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (allDevices.isEmpty()) {
+                    item {
+                        Text(
+                            text = "暂无可删除的设备记录。",
+                            color = CalmColors.TextMuted,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(vertical = 18.dp)
+                        )
+                    }
+                } else {
+                    val durationById = rootStats.associate { it.device.id to it.totalSec }
+                    items(allDevices, key = { "batch_${it.id}" }) { dev ->
+                        val checked = dev.id in selectedDeleteIds
+                        val isOnline = connectedDeviceAddress != null && dev.id == connectedDeviceAddress
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (checked) CalmColors.DangerRed.copy(alpha = 0.08f)
+                                    else CalmColors.PillBg
+                                )
+                                .border(
+                                    width = 0.8.dp,
+                                    color = if (checked) CalmColors.DangerRed.copy(alpha = 0.42f) else CalmColors.CardBorderTop,
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .clickable {
+                                    confirmBatchDelete = false
+                                    selectedDeleteIds = if (checked) {
+                                        selectedDeleteIds - dev.id
+                                    } else {
+                                        selectedDeleteIds + dev.id
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(if (checked) CalmColors.DangerRed else Color.Transparent)
+                                    .border(
+                                        width = 1.6.dp,
+                                        color = if (checked) CalmColors.DangerRed else CalmColors.TextMuted,
+                                        shape = CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (checked) {
+                                    Text("✓", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            DeviceArtwork(type = dev.iconType, size = 32.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = dev.displayName,
+                                    color = CalmColors.TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                val sub = buildString {
+                                    val sec = durationById[dev.id] ?: 0L
+                                    if (sec > 0L) append(formatDurationCompact(sec)) else append("暂无佩戴时长")
+                                    if (isOnline) append(" · 当前在线")
+                                    if (dev.mergedIntoId != null) append(" · 已合并子设备")
+                                }
+                                Text(
+                                    text = sub,
+                                    color = if (isOnline) CalmColors.SafeGreen else CalmColors.TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+
+                    item {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        if (!confirmBatchDelete) {
+                            GlassButton(
+                                text = if (selectedDeleteIds.isEmpty()) "请先勾选要删除的设备" else "批量删除已选（${selectedDeleteIds.size}）",
+                                enabled = selectedDeleteIds.isNotEmpty(),
+                                tone = GlassButtonTone.DANGER,
+                                onClick = { confirmBatchDelete = true },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "将永久删除所选 ${selectedDeleteIds.size} 台设备及其全部历史佩戴记录，无法恢复。",
+                                    color = CalmColors.DangerRed,
+                                    fontSize = 12.sp
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    GlassButton(
+                                        text = "取消",
+                                        tone = GlassButtonTone.NEUTRAL,
+                                        onClick = { confirmBatchDelete = false },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    GlassButton(
+                                        text = "确认删除",
+                                        tone = GlassButtonTone.DANGER,
+                                        onClick = {
+                                            val ids = selectedDeleteIds
+                                            onDeleteDevices(ids)
+                                            selectedDeleteIds = emptySet()
+                                            confirmBatchDelete = false
+                                            onDismiss()
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
             item {
                 Text("设备排序方式", color = CalmColors.TextSecondary, fontSize = 12.sp)
                 Spacer(modifier = Modifier.height(6.dp))
@@ -510,6 +688,7 @@ fun SortAndMergeSheet(
                     }
                 }
             }
+            } // end tabIndex == 0
         }
     }
 }

@@ -28,9 +28,11 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +58,7 @@ import com.example.calmbuds.model.HeadsetInfo
 import com.example.calmbuds.model.StatsPeriod
 import com.example.calmbuds.model.StatsSnapshot
 import com.example.calmbuds.model.formatSharePercent
+import com.example.calmbuds.service.DeviceOrbMediaStore
 import com.example.calmbuds.ui.components.AuroraEnergyOrbContainer
 import com.example.calmbuds.ui.components.DeviceArtwork
 import com.example.calmbuds.ui.components.DeviceOrbStyle
@@ -78,17 +81,21 @@ fun DevicesTab(
     onOpenSortAndMerge: () -> Unit,
     onDeviceClick: (DeviceUsageStat) -> Unit,
     onDeviceLongClick: (DeviceUsageStat) -> Unit,
-    onAddDeviceClick: () -> Unit
+    onAddDeviceClick: () -> Unit,
+    onPickCustomOrbMedia: () -> Unit = {}
 ) {
     val devices = stats.devicesSorted
     val cardCount = devices.size + 1 // Extra card for "扫描并配对新耳机"
     var topIndex by remember(cardCount) { mutableIntStateOf(0) }
     var orbSurgeTrigger by remember { mutableIntStateOf(0) }
+    var cardDragFraction by remember { mutableFloatStateOf(0f) }
     val selectedOrbStyle by DeviceOrbStyleStore.style.collectAsState()
+    val customMediaState by DeviceOrbMediaStore.state.collectAsState()
     val safeTop = topIndex.coerceIn(0, (cardCount - 1).coerceAtLeast(0))
     var showPeriodMenu by remember { mutableStateOf(false) }
     val view = LocalView.current
     val context = LocalContext.current
+    val hasPortalVideo = selectedOrbStyle != DeviceOrbStyle.CUSTOM || customMediaState.hasCustom
 
     Column(
         modifier = Modifier
@@ -105,7 +112,7 @@ fun DevicesTab(
                 .padding(horizontal = 18.dp, vertical = 12.dp)
         ) {
             IosTopCapsuleButton(
-                text = "排序与合并",
+                text = "管理设备",
                 onClick = onOpenSortAndMerge,
                 modifier = Modifier.align(Alignment.CenterStart)
             )
@@ -146,14 +153,18 @@ fun DevicesTab(
             }
         }
 
-        // Theme-adaptive interactive hero orb gallery (4 curated animations)
+        // Silent reference video hero portal linked in real time to bottom card drag!
         AuroraEnergyOrbContainer(
             surgeTrigger = orbSurgeTrigger,
             style = selectedOrbStyle,
+            dragFraction = cardDragFraction,
+            onPickCustomMedia = onPickCustomOrbMedia,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
         ) {
+            val primaryColor = if (hasPortalVideo) androidx.compose.ui.graphics.Color.White else CalmColors.TextPrimary
+            val subColor = if (hasPortalVideo) androidx.compose.ui.graphics.Color.White.copy(alpha = 0.84f) else CalmColors.TextSecondary
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -161,18 +172,20 @@ fun DevicesTab(
                 DurationHeadline(
                     seconds = stats.periodTotalSec,
                     numberSize = 38.sp,
-                    unitSize = 16.sp
+                    unitSize = 16.sp,
+                    color = primaryColor,
+                    unitColor = subColor
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = if (stats.period == StatsPeriod.ALL) "已记录历史总时长" else "「${stats.period.label}」累计总时长",
-                    color = CalmColors.TextSecondary,
+                    color = subColor,
                     fontSize = 12.5.sp
                 )
             }
         }
 
-        // Sleek 4-pill frosted animation gallery switcher (水波 | 棱镜 | 星轨 | 极光)
+        // Sleek 4-pill frosted animation gallery switcher (涟漪 | 星轨 | 极光 | 自定义)
         Row(
             modifier = Modifier
                 .padding(bottom = 10.dp)
@@ -193,9 +206,10 @@ fun DevicesTab(
                             if (active) CalmColors.PillActive else androidx.compose.ui.graphics.Color.Transparent
                         )
                         .clickable {
-                            if (!active) {
-                                DeviceOrbStyleStore.select(context, orbStyle)
-                                performButtonHaptic(view, context, strong = false)
+                            DeviceOrbStyleStore.select(context, orbStyle)
+                            performButtonHaptic(view, context, strong = false)
+                            if (orbStyle == DeviceOrbStyle.CUSTOM && !customMediaState.hasCustom) {
+                                onPickCustomOrbMedia()
                             }
                             orbSurgeTrigger++
                         }
@@ -214,12 +228,14 @@ fun DevicesTab(
 
         // Draggable Physics Card Stack:
         // - Top card tilts proportionally to horizontal drag (never reversed!)
+        // - Top hero light portal follows cardDragFraction smoothly in lockstep!
         // - Flick velocity or displacement past threshold flings card along drag direction
         // - Next card underneath smoothly scales from 0.95 -> 1.00 into place
         DraggableDeviceCardStack(
             devices = devices,
             headset = headset,
             topIndex = safeTop,
+            onDragFractionChange = { cardDragFraction = it },
             onAdvanceNext = {
                 if (cardCount > 1) {
                     topIndex = (safeTop + 1) % cardCount
@@ -282,6 +298,7 @@ private fun DraggableDeviceCardStack(
     devices: List<DeviceUsageStat>,
     headset: HeadsetInfo,
     topIndex: Int,
+    onDragFractionChange: (Float) -> Unit,
     onAdvanceNext: () -> Unit,
     onDeviceClick: (DeviceUsageStat) -> Unit,
     onDeviceLongClick: (DeviceUsageStat) -> Unit,
@@ -296,6 +313,10 @@ private fun DraggableDeviceCardStack(
     var stackWidthPx by remember { mutableStateOf(900f) }
     val offsetX = remember { Animatable(0f) }
     var isFlingingOut by remember { mutableStateOf(false) }
+
+    LaunchedEffect(offsetX.value, stackWidthPx) {
+        onDragFractionChange((offsetX.value / stackWidthPx.coerceAtLeast(1f)).coerceIn(-1.4f, 1.4f))
+    }
 
     val dragProgress = (abs(offsetX.value) / (stackWidthPx * 0.42f).coerceAtLeast(1f)).coerceIn(0f, 1f)
     val visibleDepths = minOf(3, cardCount)

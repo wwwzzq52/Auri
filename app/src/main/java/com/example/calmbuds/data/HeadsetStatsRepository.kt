@@ -315,13 +315,26 @@ class HeadsetStatsRepository private constructor(context: Context) {
     }
 
     fun deleteDevice(deviceId: String) {
+        deleteDevices(setOf(deviceId))
+    }
+
+    fun deleteDevices(deviceIds: Set<String>) {
+        if (deviceIds.isEmpty()) return
         scope.launch {
             synchronized(dbLock) {
                 val db = dbHelper.writableDatabase
-                val cvClear = ContentValues().apply { putNull(COL_DEV_MERGED_INTO) }
-                db.update(TABLE_DEVICES, cvClear, "$COL_DEV_MERGED_INTO = ?", arrayOf(deviceId))
-                db.delete(TABLE_SESSIONS, "$COL_SES_DEVICE_ID = ?", arrayOf(deviceId))
-                db.delete(TABLE_DEVICES, "$COL_DEV_ID = ?", arrayOf(deviceId))
+                db.beginTransaction()
+                try {
+                    val cvClear = ContentValues().apply { putNull(COL_DEV_MERGED_INTO) }
+                    deviceIds.forEach { deviceId ->
+                        db.update(TABLE_DEVICES, cvClear, "$COL_DEV_MERGED_INTO = ?", arrayOf(deviceId))
+                        db.delete(TABLE_SESSIONS, "$COL_SES_DEVICE_ID = ?", arrayOf(deviceId))
+                        db.delete(TABLE_DEVICES, "$COL_DEV_ID = ?", arrayOf(deviceId))
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
                 recomputeLocked()
             }
         }

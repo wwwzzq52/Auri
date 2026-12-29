@@ -6,13 +6,14 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import com.example.calmbuds.MainActivity
 import com.example.calmbuds.data.CalendarScheduleRepository
 import com.example.calmbuds.model.UserTaskReminder
 
 /**
- * Schedules and cancels local AlarmManager triggers for user calendar/task reminders.
- * Gracefully falls back to setAndAllowWhileIdle when exact-alarm privilege is unavailable
- * on Android 12–17 so scheduling never throws SecurityException.
+ * Schedules and cancels exact AlarmManager triggers for user calendar/task reminders.
+ * Prefers AlarmManager.setAlarmClock(...) when exact alarms are allowed because it reliably
+ * punches through ColorOS O-Freeze, Doze, and screen-off throttling while the app is closed.
  */
 object TaskReminderScheduler {
 
@@ -25,29 +26,78 @@ object TaskReminderScheduler {
             return
         }
         val now = System.currentTimeMillis()
-        if (reminder.triggerAtMs <= now + 1000L) return
+        if (reminder.triggerAtMs <= now + 500L) return
 
+        scheduleRaw(
+            appCtx = appCtx,
+            reminderId = reminder.id,
+            title = reminder.title,
+            note = reminder.note,
+            triggerAtMs = reminder.triggerAtMs
+        )
+    }
+
+    /**
+     * Fires a real background alarm in [delaySeconds] seconds so the user can press Home or lock
+     * the screen and immediately verify system notification + sound + vibration + banner delivery.
+     */
+    fun scheduleQuickTest(context: Context, delaySeconds: Int = 8) {
+        val appCtx = context.applicationContext
+        val triggerAt = System.currentTimeMillis() + delaySeconds.coerceAtLeast(3) * 1000L
+        scheduleRaw(
+            appCtx = appCtx,
+            reminderId = TEST_REMINDER_ID,
+            title = "聆光 · 后台提醒测试成功",
+            note = "即使你已回到桌面或锁屏，也能准时收到日程与待办提醒！",
+            triggerAtMs = triggerAt
+        )
+    }
+
+    private fun scheduleRaw(
+        appCtx: Context,
+        reminderId: Long,
+        title: String,
+        note: String,
+        triggerAtMs: Long
+    ) {
         val am = appCtx.getSystemService(AlarmManager::class.java) ?: return
-        val pi = buildPendingIntent(appCtx, reminder)
+        val pi = buildPendingIntent(appCtx, reminderId, title, note)
+        val showPi = PendingIntent.getActivity(
+            appCtx,
+            requestCodeFor(reminderId) + 10000,
+            Intent(appCtx, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
         val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             runCatching { am.canScheduleExactAlarms() }.getOrDefault(false)
 
-        val scheduled = runCatching {
-            if (canExact) {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, reminder.triggerAtMs, pi)
-            } else {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, reminder.triggerAtMs, pi)
-            }
-            true
-        }.onFailure { err ->
-            Log.w(TAG, "Exact alarm fallback failed for id=${reminder.id}", err)
+        var method = "inexact"
+        val ok = if (canExact) {
             runCatching {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, reminder.triggerAtMs, pi)
-            }
-        }.getOrDefault(false)
+                am.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAtMs, showPi), pi)
+                method = "setAlarmClock"
+                true
+            }.recoverCatching {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+                method = "setExactAndAllowWhileIdle"
+                true
+            }.recoverCatching {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+                method = "setAndAllowWhileIdle"
+                true
+            }.getOrDefault(false)
+        } else {
+            runCatching {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+                method = "setAndAllowWhileIdle"
+                true
+            }.getOrDefault(false)
+        }
 
-        Log.i(TAG, "Scheduled reminder id=${reminder.id} at=${reminder.triggerAtMs} exact=$canExact ok=$scheduled")
+        Log.i(TAG, "Scheduled reminder id=$reminderId at=$triggerAtMs via=$method ok=$ok")
     }
 
     fun cancel(context: Context, reminderId: Long) {
@@ -75,20 +125,28 @@ object TaskReminderScheduler {
             .forEach { schedule(appCtx, it) }
     }
 
-    private fun buildPendingIntent(context: Context, reminder: UserTaskReminder): PendingIntent {
+    private fun buildPendingIntent(
+        context: Context,
+        reminderId: Long,
+        title: String,
+        note: String
+    ): PendingIntent {
         val intent = Intent(context, TaskReminderReceiver::class.java).apply {
             action = TaskReminderReceiver.ACTION_TRIGGER_REMINDER
-            putExtra(TaskReminderReceiver.EXTRA_REMINDER_ID, reminder.id)
-            putExtra(TaskReminderReceiver.EXTRA_TITLE, reminder.title)
-            putExtra(TaskReminderReceiver.EXTRA_NOTE, reminder.note)
+            putExtra(TaskReminderReceiver.EXTRA_REMINDER_ID, reminderId)
+            putExtra(TaskReminderReceiver.EXTRA_TITLE, title)
+            putExtra(TaskReminderReceiver.EXTRA_NOTE, note)
         }
         return PendingIntent.getBroadcast(
             context,
-            requestCodeFor(reminder.id),
+            requestCodeFor(reminderId),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }
 
-    fun requestCodeFor(reminderId: Long): Int = ((reminderId xor (reminderId ushr 32)).toInt() and 0x0FFFFFFF) + 30000
+    fun requestCodeFor(reminderId: Long): Int =
+        ((reminderId xor (reminderId ushr 32)).toInt() and 0x0FFFFFFF) + 30000
+
+    const val TEST_REMINDER_ID = 9_999_991L
 }

@@ -7,7 +7,9 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.CalendarContract
+import android.util.Log
 import androidx.core.content.ContextCompat
+import com.example.calmbuds.model.AddReminderResult
 import com.example.calmbuds.model.CalendarEventItem
 import com.example.calmbuds.model.CalendarScheduleUiState
 import com.example.calmbuds.model.UserTaskReminder
@@ -28,8 +30,9 @@ import java.util.TimeZone
 
 /**
  * Integrates with Android's system CalendarContract provider to read upcoming events (today + 7 days)
- * and optionally write new user-created reminders into the primary system calendar, while persisting
- * Auri local task reminders in SharedPreferences JSON and arming AlarmManager notifications.
+ * and reliably write user-created reminders into the best writable system calendar (automatically
+ * creating a local "聆光日程" calendar if the ROM exposes no writable account), while persisting
+ * local task reminders and arming AlarmManager exact alarms.
  */
 class CalendarScheduleRepository private constructor(context: Context) {
 
@@ -40,7 +43,7 @@ class CalendarScheduleRepository private constructor(context: Context) {
 
     private val _state = MutableStateFlow(
         CalendarScheduleUiState(
-            hasCalendarPermission = hasReadPermission(),
+            hasCalendarPermission = hasReadPermission() && hasWritePermission(),
             taskReminders = loadRemindersLocked()
         )
     )
@@ -60,18 +63,19 @@ class CalendarScheduleRepository private constructor(context: Context) {
 
     fun refresh() {
         val canRead = hasReadPermission()
-        _state.update { it.copy(hasCalendarPermission = canRead, isLoading = canRead) }
+        val canBoth = canRead && hasWritePermission()
+        _state.update { it.copy(hasCalendarPermission = canBoth, isLoading = canRead) }
         scope.launch {
             val saved = synchronized(lock) { loadRemindersLocked() }
             val events = if (canRead) queryUpcomingSystemEvents() else emptyList()
             _state.update {
                 it.copy(
-                    hasCalendarPermission = canRead,
+                    hasCalendarPermission = canBoth,
                     isLoading = false,
                     upcomingEvents = events,
                     taskReminders = saved,
                     statusNote = when {
-                        !canRead -> "未授权系统日历（仍可使用本地提醒）"
+                        !canBoth -> "未完整授权系统日历（仍可使用本地提醒）"
                         events.isEmpty() -> "未来 7 天暂无系统日程"
                         else -> "已同步 ${events.size} 条系统日程"
                     }
@@ -86,16 +90,32 @@ class CalendarScheduleRepository private constructor(context: Context) {
         eventTimeMs: Long,
         remindBeforeMinutes: Int,
         syncToSystemCalendar: Boolean
-    ): Boolean {
+    ): AddReminderResult {
         val cleanTitle = title.trim()
-        if (cleanTitle.isEmpty()) return false
+        if (cleanTitle.isEmpty()) return AddReminderResult(saved = false, syncError = "标题为空")
         val safeBefore = remindBeforeMinutes.coerceIn(0, 180)
-        val triggerAtMs = (eventTimeMs - safeBefore * 60_000L).coerceAtLeast(System.currentTimeMillis() + 3000L)
+        val now = System.currentTimeMillis()
+        val effectiveEventMs = if (eventTimeMs <= now + 5_000L) now + 60_000L else eventTimeMs
+        val triggerAtMs = (effectiveEventMs - safeBefore * 60_000L).coerceAtLeast(now + 5_000L)
 
-        val syncedEventId = if (syncToSystemCalendar && hasWritePermission()) {
-            insertIntoSystemCalendar(cleanTitle, note.trim(), eventTimeMs, safeBefore)
-        } else {
-            null
+        var syncedEventId: Long? = null
+        var syncedCalName: String? = null
+        var syncError: String? = null
+
+        if (syncToSystemCalendar) {
+            if (!hasWritePermission() || !hasReadPermission()) {
+                syncError = "未授予日历读写权限"
+            } else {
+                val (eid, calName, err) = insertIntoSystemCalendar(
+                    title = cleanTitle,
+                    description = note.trim(),
+                    eventStartMs = effectiveEventMs,
+                    remindBeforeMinutes = safeBefore
+                )
+                syncedEventId = eid
+                syncedCalName = calName
+                syncError = err
+            }
         }
 
         val id = System.currentTimeMillis()
@@ -104,7 +124,7 @@ class CalendarScheduleRepository private constructor(context: Context) {
             title = cleanTitle,
             note = note.trim(),
             triggerAtMs = triggerAtMs,
-            eventTimeMs = eventTimeMs,
+            eventTimeMs = effectiveEventMs,
             remindBeforeMinutes = safeBefore,
             isCompleted = false,
             syncedCalendarEventId = syncedEventId,
@@ -124,7 +144,12 @@ class CalendarScheduleRepository private constructor(context: Context) {
         if (syncedEventId != null) {
             refresh()
         }
-        return true
+        return AddReminderResult(
+            saved = true,
+            syncedCalendarEventId = syncedEventId,
+            syncedCalendarName = syncedCalName,
+            syncError = syncError
+        )
     }
 
     fun remindForSystemEvent(event: CalendarEventItem, remindBeforeMinutes: Int = 10): UserTaskReminder? {
@@ -137,7 +162,7 @@ class CalendarScheduleRepository private constructor(context: Context) {
 
         val id = System.currentTimeMillis()
         val triggerAtMs = (event.startMs - remindBeforeMinutes * 60_000L)
-            .coerceAtLeast(System.currentTimeMillis() + 3000L)
+            .coerceAtLeast(System.currentTimeMillis() + 5_000L)
         val item = UserTaskReminder(
             id = id,
             title = event.title,
@@ -288,10 +313,12 @@ class CalendarScheduleRepository private constructor(context: Context) {
         description: String,
         eventStartMs: Long,
         remindBeforeMinutes: Int
-    ): Long? {
-        if (!hasWritePermission()) return null
-        val calendarId = findPrimaryWritableCalendarId() ?: return null
-        return runCatching {
+    ): Triple<Long?, String?, String?> {
+        val target = findOrCreateWritableCalendar()
+            ?: return Triple(null, null, "未找到可写入的系统日历账户")
+        val (calendarId, calendarName) = target
+
+        return try {
             val values = ContentValues().apply {
                 put(CalendarContract.Events.CALENDAR_ID, calendarId)
                 put(CalendarContract.Events.TITLE, title)
@@ -300,45 +327,114 @@ class CalendarScheduleRepository private constructor(context: Context) {
                 put(CalendarContract.Events.DTEND, eventStartMs + 30L * 60_000L)
                 put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
                 put(CalendarContract.Events.HAS_ALARM, 1)
+                put(CalendarContract.Events.AVAILABILITY, CalendarContract.Events.AVAILABILITY_BUSY)
+                put(CalendarContract.Events.STATUS, CalendarContract.Events.STATUS_CONFIRMED)
             }
             val eventUri = appContext.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
-                ?: return@runCatching null
-            val eventId = eventUri.lastPathSegment?.toLongOrNull() ?: return@runCatching null
+            val eventId = eventUri?.lastPathSegment?.toLongOrNull()
+            if (eventId == null) {
+                Log.w(TAG, "Calendar insert returned null uri for calendarId=$calendarId ($calendarName)")
+                return Triple(null, calendarName, "系统日历拒绝写入")
+            }
 
             val remValues = ContentValues().apply {
                 put(CalendarContract.Reminders.EVENT_ID, eventId)
                 put(CalendarContract.Reminders.MINUTES, remindBeforeMinutes.coerceAtLeast(0))
                 put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
             }
-            runCatching { appContext.contentResolver.insert(CalendarContract.Reminders.CONTENT_URI, remValues) }
-            eventId
-        }.getOrNull()
+            runCatching {
+                appContext.contentResolver.insert(CalendarContract.Reminders.CONTENT_URI, remValues)
+            }
+            Log.i(TAG, "Inserted system calendar eventId=$eventId into calendar=$calendarId ($calendarName)")
+            Triple(eventId, calendarName, null)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed inserting into system calendar $calendarId ($calendarName)", t)
+            Triple(null, calendarName, t.localizedMessage ?: "写入系统日历失败")
+        }
     }
 
     @SuppressLint("MissingPermission")
-    private fun findPrimaryWritableCalendarId(): Long? {
-        if (!hasReadPermission()) return null
+    private fun findOrCreateWritableCalendar(): Pair<Long, String>? {
+        if (!hasReadPermission() || !hasWritePermission()) return null
         val projection = arrayOf(
             CalendarContract.Calendars._ID,
-            CalendarContract.Calendars.IS_PRIMARY
+            CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
+            CalendarContract.Calendars.ACCOUNT_NAME,
+            CalendarContract.Calendars.ACCOUNT_TYPE,
+            CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL,
+            CalendarContract.Calendars.IS_PRIMARY,
+            CalendarContract.Calendars.VISIBLE
         )
-        return runCatching {
-            var fallbackId: Long? = null
+
+        var bestId: Long? = null
+        var bestName: String = "系统日历"
+        var bestScore = Int.MIN_VALUE
+
+        runCatching {
             appContext.contentResolver.query(
                 CalendarContract.Calendars.CONTENT_URI,
                 projection,
-                "${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL} >= ?",
-                arrayOf(CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR.toString()),
+                null,
+                null,
                 null
             )?.use { c ->
                 while (c.moveToNext()) {
                     val id = c.getLong(0)
-                    val isPrimary = c.getInt(1) == 1
-                    if (isPrimary) return@use id
-                    if (fallbackId == null) fallbackId = id
+                    val dispName = c.getString(1).orEmpty()
+                    val acctName = c.getString(2).orEmpty()
+                    val acctType = c.getString(3).orEmpty()
+                    val access = c.getInt(4)
+                    val isPrimary = c.getInt(5) == 1
+                    val visible = c.getInt(6) == 1
+
+                    if (access < CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR) continue
+
+                    val combined = "$dispName $acctName $acctType".lowercase()
+                    if (EXCLUDED_CALENDAR_KEYWORDS.any { it in combined }) continue
+
+                    var score = 0
+                    if (visible) score += 100
+                    if (isPrimary) score += 50
+                    if (access >= CalendarContract.Calendars.CAL_ACCESS_OWNER) score += 40
+                    if (PREFERRED_ACCOUNT_KEYWORDS.any { it in combined }) score += 30
+                    if (acctType == CalendarContract.ACCOUNT_TYPE_LOCAL) score += 20
+
+                    Log.i(TAG, "Candidate calendar id=$id name=$dispName acct=$acctName/$acctType access=$access visible=$visible primary=$isPrimary score=$score")
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestId = id
+                        bestName = dispName.ifBlank { acctName.ifBlank { "系统日历" } }
+                    }
                 }
-                fallbackId
             }
+        }
+
+        if (bestId != null) return bestId!! to bestName
+
+        // Fallback: create a dedicated local calendar so OEM ROMs without default writable accounts still sync!
+        return runCatching {
+            val localUri = CalendarContract.Calendars.CONTENT_URI.buildUpon()
+                .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
+                .appendQueryParameter(CalendarContract.Calendars.ACCOUNT_NAME, LOCAL_ACCOUNT_NAME)
+                .appendQueryParameter(CalendarContract.Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
+                .build()
+            val values = ContentValues().apply {
+                put(CalendarContract.Calendars.ACCOUNT_NAME, LOCAL_ACCOUNT_NAME)
+                put(CalendarContract.Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
+                put(CalendarContract.Calendars.NAME, LOCAL_CALENDAR_NAME)
+                put(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, LOCAL_CALENDAR_NAME)
+                put(CalendarContract.Calendars.CALENDAR_COLOR, 0xFF007AFF.toInt())
+                put(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, CalendarContract.Calendars.CAL_ACCESS_OWNER)
+                put(CalendarContract.Calendars.OWNER_ACCOUNT, LOCAL_ACCOUNT_NAME)
+                put(CalendarContract.Calendars.VISIBLE, 1)
+                put(CalendarContract.Calendars.SYNC_EVENTS, 1)
+            }
+            val createdUri = appContext.contentResolver.insert(localUri, values)
+            val createdId = createdUri?.lastPathSegment?.toLongOrNull() ?: return@runCatching null
+            Log.i(TAG, "Created local calendar id=$createdId ($LOCAL_CALENDAR_NAME)")
+            createdId to LOCAL_CALENDAR_NAME
+        }.onFailure { err ->
+            Log.e(TAG, "Failed creating local calendar", err)
         }.getOrNull()
     }
 
@@ -396,8 +492,19 @@ class CalendarScheduleRepository private constructor(context: Context) {
     }
 
     companion object {
+        private const val TAG = "AuriCalendar"
         private const val PREFS_NAME = "calmbuds_reminders"
         private const val KEY_REMINDERS_JSON = "task_reminders_json"
+        private const val LOCAL_ACCOUNT_NAME = "Auri"
+        private const val LOCAL_CALENDAR_NAME = "聆光日程"
+
+        private val EXCLUDED_CALENDAR_KEYWORDS = listOf(
+            "birthday", "holiday", "contacts", "生日", "节假日", "黄历", "订阅"
+        )
+        private val PREFERRED_ACCOUNT_KEYWORDS = listOf(
+            "local", "coloros", "oplus", "heytap", "miui", "xiaomi", "huawei",
+            "honor", "vivo", "samsung", "google", "phone", "我的日历", "本地", "默认"
+        )
 
         @Volatile
         private var instance: CalendarScheduleRepository? = null

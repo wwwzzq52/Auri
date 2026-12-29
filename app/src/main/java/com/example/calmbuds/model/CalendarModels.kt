@@ -30,6 +30,13 @@ data class UserTaskReminder(
     val createdAtMs: Long
 )
 
+data class AddReminderResult(
+    val saved: Boolean,
+    val syncedCalendarEventId: Long? = null,
+    val syncedCalendarName: String? = null,
+    val syncError: String? = null
+)
+
 data class CalendarScheduleUiState(
     val hasCalendarPermission: Boolean = false,
     val isLoading: Boolean = false,

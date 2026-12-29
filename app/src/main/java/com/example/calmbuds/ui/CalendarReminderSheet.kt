@@ -71,11 +71,27 @@ fun CalendarReminderSheet(
             .toInstant()
             .toEpochMilli()
     }
-    val dateLabel = remember(previewDate, dayOffset) {
-        when (dayOffset) {
-            0 -> "今天"
-            1 -> "明天"
-            2 -> "后天"
+    val nowMs = System.currentTimeMillis()
+    val effectiveEpochMs = if (dayOffset == 0 && targetEpochMs <= nowMs + 30_000L) {
+        targetEpochMs + 86_400_000L
+    } else {
+        targetEpochMs
+    }
+    val autoRolledTomorrow = effectiveEpochMs != targetEpochMs
+    val diffMinutes = ((effectiveEpochMs - remindBeforeMin * 60_000L - nowMs) / 60_000L).coerceAtLeast(0L)
+    val countdownHint = when {
+        autoRolledTomorrow -> "今天该时间已过，将自动设为明天"
+        diffMinutes < 1L -> "保存后将立即安排提醒"
+        diffMinutes < 60L -> "将在 ${diffMinutes} 分钟后提醒"
+        else -> "将在 ${diffMinutes / 60} 小时 ${diffMinutes % 60} 分后提醒"
+    }
+
+    val dateLabel = remember(previewDate, dayOffset, autoRolledTomorrow) {
+        when {
+            autoRolledTomorrow -> "明天"
+            dayOffset == 0 -> "今天"
+            dayOffset == 1 -> "明天"
+            dayOffset == 2 -> "后天"
             else -> previewDate.format(DateTimeFormatter.ofPattern("M月d日"))
         }
     }
@@ -201,7 +217,14 @@ fun CalendarReminderSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("提醒时间", color = CalmColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Column {
+                            Text("提醒时间", color = CalmColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = countdownHint,
+                                color = if (autoRolledTomorrow) CalmColors.WarnAmber else CalmColors.TextMuted,
+                                fontSize = 11.sp
+                            )
+                        }
                         Text(
                             text = "$dateLabel ${"%02d:%02d".format(hour, minute)}",
                             color = CalmColors.AccentBlue,
@@ -297,7 +320,7 @@ fun CalendarReminderSheet(
                     if (title.isBlank()) {
                         showEmptyError = true
                     } else {
-                        onSave(title.trim(), note.trim(), targetEpochMs, remindBeforeMin, syncToCalendar)
+                        onSave(title.trim(), note.trim(), effectiveEpochMs, remindBeforeMin, syncToCalendar)
                         onDismiss()
                     }
                 },
