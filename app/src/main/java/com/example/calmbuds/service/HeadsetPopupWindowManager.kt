@@ -49,6 +49,7 @@ import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.calmbuds.MainActivity
+import com.example.calmbuds.data.HeadsetStatsRepository
 import com.example.calmbuds.data.HeadsetUsageTracker
 import com.example.calmbuds.model.DeviceIconType
 import com.example.calmbuds.model.guessDeviceIconType
@@ -421,7 +422,7 @@ object HeadsetPopupWindowManager {
                 showFallbackConnectNotification(appCtx, deviceName, leftBattery, rightBattery, caseBattery)
                 return@post
             }
-            showOnMainThread(appCtx, deviceName, leftBattery, rightBattery, caseBattery)
+            showOnMainThread(appCtx, deviceName, leftBattery, rightBattery, caseBattery, deviceAddress)
         }
     }
 
@@ -430,7 +431,8 @@ object HeadsetPopupWindowManager {
         deviceName: String,
         leftBattery: Int,
         rightBattery: Int,
-        caseBattery: Int
+        caseBattery: Int,
+        deviceAddress: String? = null
     ) {
         popupGeneration++
         removeImmediately()
@@ -567,7 +569,8 @@ object HeadsetPopupWindowManager {
         card.addView(header)
 
         // Centered real volumetric 3D turntable headset view (solid mesh + Blinn-Phong lighting!)
-        val iconType = guessDeviceIconType(deviceName)
+        val iconType = HeadsetStatsRepository.getInstance(overlayCtx)
+            .getDeviceIconType(deviceAddress, deviceName)
         val artView = Headset3DOverlayView(overlayCtx, iconType, isDarkSurface).apply {
             layoutParams = LinearLayout.LayoutParams(dp(188), dp(138)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL

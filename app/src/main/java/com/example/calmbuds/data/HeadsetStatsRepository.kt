@@ -140,7 +140,8 @@ class HeadsetStatsRepository private constructor(context: Context) {
                         name = d.name?.takeIf { it.isNotBlank() } ?: d.address,
                         nowMs = 0L,
                         isDemo = false,
-                        defaultLastSeen = now
+                        defaultLastSeen = now,
+                        deviceClass = d.deviceClass
                     )
                 }
                 recomputeLocked()
@@ -154,11 +155,12 @@ class HeadsetStatsRepository private constructor(context: Context) {
         nowMs: Long,
         estimatedDb: Float,
         isAudioPlaying: Boolean,
-        stepSeconds: Long
+        stepSeconds: Long,
+        deviceClass: Int? = null
     ) {
         scope.launch {
             synchronized(dbLock) {
-                ensureDeviceLocked(deviceId, deviceName, nowMs, isDemo = false)
+                ensureDeviceLocked(deviceId, deviceName, nowMs, isDemo = false, deviceClass = deviceClass)
                 val onlyPlaying = prefs.getBoolean(KEY_ONLY_PLAYING, false)
                 if (onlyPlaying && !isAudioPlaying) {
                     finalizeActiveSessionsLocked(nowMs)
@@ -410,6 +412,30 @@ class HeadsetStatsRepository private constructor(context: Context) {
         }.getOrDefault(false)
     }
 
+    fun getDeviceIconType(
+        deviceId: String?,
+        fallbackName: String,
+        deviceClass: Int? = null
+    ): DeviceIconType {
+        val id = deviceId?.trim()?.takeIf { it.isNotEmpty() }
+        if (id != null) {
+            val savedIcon = runCatching {
+                synchronized(dbLock) {
+                    dbHelper.readableDatabase.rawQuery(
+                        "SELECT $COL_DEV_ICON FROM $TABLE_DEVICES WHERE UPPER($COL_DEV_ID) = UPPER(?) LIMIT 1",
+                        arrayOf(id)
+                    ).use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    }
+                }
+            }.getOrNull()
+            if (savedIcon != null) {
+                runCatching { DeviceIconType.valueOf(savedIcon) }.getOrNull()?.let { return it }
+            }
+        }
+        return guessDeviceIconType(fallbackName, deviceClass)
+    }
+
     fun getSessionsForDevice(deviceId: String, limit: Int = 50): List<ListeningSession> {
         synchronized(dbLock) {
             val devices = readAllDevicesLocked().associateBy { it.id }
@@ -441,7 +467,8 @@ class HeadsetStatsRepository private constructor(context: Context) {
         name: String,
         nowMs: Long,
         isDemo: Boolean,
-        defaultLastSeen: Long = nowMs
+        defaultLastSeen: Long = nowMs,
+        deviceClass: Int? = null
     ) {
         val db = dbHelper.writableDatabase
         val exists = db.rawQuery(
@@ -457,7 +484,7 @@ class HeadsetStatsRepository private constructor(context: Context) {
             val cv = ContentValues().apply {
                 put(COL_DEV_ID, id)
                 put(COL_DEV_NAME, name)
-                put(COL_DEV_ICON, guessDeviceIconType(name).name)
+                put(COL_DEV_ICON, guessDeviceIconType(name, deviceClass).name)
                 put(COL_DEV_SORT_ORDER, maxOrder + 1)
                 put(COL_DEV_LAST_SEEN, defaultLastSeen)
                 put(COL_DEV_IS_DEMO, if (isDemo) 1 else 0)

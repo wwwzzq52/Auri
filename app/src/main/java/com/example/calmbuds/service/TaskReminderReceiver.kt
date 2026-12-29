@@ -37,27 +37,48 @@ class TaskReminderReceiver : BroadcastReceiver() {
         val reminderId = intent.getLongExtra(EXTRA_REMINDER_ID, -1L)
         val title = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "日程提醒"
         val note = intent.getStringExtra(EXTRA_NOTE).orEmpty()
+        val isAlarm = intent.getBooleanExtra(EXTRA_IS_ALARM, false)
+        val ringtoneUri = intent.getStringExtra(EXTRA_RINGTONE_URI)
 
         when (intent.action) {
+            ACTION_DISMISS_ALARM -> {
+                TaskAlarmService.stopAlarm(appCtx)
+                cancelNotification(appCtx, reminderId)
+            }
             ACTION_COMPLETE_REMINDER -> {
+                TaskAlarmService.stopAlarm(appCtx)
                 if (reminderId > 0L && reminderId != TaskReminderScheduler.TEST_REMINDER_ID) {
                     CalendarScheduleRepository.getInstance(appCtx).setTaskCompleted(reminderId, true)
                 }
                 cancelNotification(appCtx, reminderId)
             }
             ACTION_SNOOZE_REMINDER -> {
+                TaskAlarmService.stopAlarm(appCtx)
                 if (reminderId > 0L && reminderId != TaskReminderScheduler.TEST_REMINDER_ID) {
                     CalendarScheduleRepository.getInstance(appCtx).snoozeTaskReminder(reminderId, 10)
                 }
                 cancelNotification(appCtx, reminderId)
             }
             ACTION_TRIGGER_REMINDER -> {
+                var effectiveAlarm = isAlarm
+                var effectiveRingtone = ringtoneUri
                 if (reminderId > 0L && reminderId != TaskReminderScheduler.TEST_REMINDER_ID) {
                     val repo = CalendarScheduleRepository.getInstance(appCtx)
                     val stored = repo.state.value.taskReminders.firstOrNull { it.id == reminderId }
                     if (stored != null && stored.isCompleted) return
+                    if (stored != null) {
+                        effectiveAlarm = stored.isAlarm
+                        effectiveRingtone = stored.ringtoneUri ?: ringtoneUri
+                    }
                 }
-                deliverAlert(appCtx, reminderId, title, note)
+                if (effectiveAlarm) {
+                    val started = TaskAlarmService.startAlarm(appCtx, reminderId, title, note, effectiveRingtone)
+                    if (!started) {
+                        deliverAlert(appCtx, reminderId, title, note)
+                    }
+                } else {
+                    deliverAlert(appCtx, reminderId, title, note)
+                }
             }
         }
     }
@@ -217,9 +238,12 @@ class TaskReminderReceiver : BroadcastReceiver() {
         const val ACTION_TRIGGER_REMINDER = "com.example.calmbuds.ACTION_TRIGGER_TASK_REMINDER"
         const val ACTION_COMPLETE_REMINDER = "com.example.calmbuds.ACTION_COMPLETE_TASK_REMINDER"
         const val ACTION_SNOOZE_REMINDER = "com.example.calmbuds.ACTION_SNOOZE_TASK_REMINDER"
+        const val ACTION_DISMISS_ALARM = "com.example.calmbuds.ACTION_DISMISS_TASK_ALARM"
         const val EXTRA_REMINDER_ID = "extra_reminder_id"
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_NOTE = "extra_note"
+        const val EXTRA_IS_ALARM = "extra_is_alarm"
+        const val EXTRA_RINGTONE_URI = "extra_ringtone_uri"
         private const val CHANNEL_ID = "calmbuds_task_reminder_v2"
     }
 }

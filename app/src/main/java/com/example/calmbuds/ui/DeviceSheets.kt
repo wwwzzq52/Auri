@@ -62,6 +62,7 @@ import com.example.calmbuds.model.formatDurationCompact
 import com.example.calmbuds.model.formatSharePercent
 import com.example.calmbuds.service.PopupWallpaperMediaType
 import com.example.calmbuds.service.PopupWallpaperStore
+import com.example.calmbuds.ui.components.Device3DTurntable
 import com.example.calmbuds.ui.components.DeviceArtwork
 import com.example.calmbuds.ui.components.DurationHeadline
 import com.example.calmbuds.ui.components.GlassButton
@@ -278,7 +279,24 @@ fun DeviceManageSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Text("设备图标", color = CalmColors.TextSecondary, fontSize = 12.sp)
+            Text("设备类型与 3D 模型", color = CalmColors.TextSecondary, fontSize = 12.sp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(136.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(CalmColors.AccentSoft.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Device3DTurntable(
+                    type = stat.device.iconType,
+                    darkSurface = CalmColors.isDark,
+                    animateRotation = true,
+                    modifier = Modifier
+                        .height(126.dp)
+                        .fillMaxWidth(0.68f)
+                )
+            }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)

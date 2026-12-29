@@ -1,5 +1,7 @@
 package com.example.calmbuds.model
 
+import android.bluetooth.BluetoothClass
+
 enum class MainTab(val label: String) {
     DEVICES("设备"),
     TODAY("今天"),
@@ -114,13 +116,27 @@ data class StatsSnapshot(
     val connectPopupEnabled: Boolean = true
 )
 
-fun guessDeviceIconType(name: String): DeviceIconType {
+fun guessDeviceIconType(name: String, deviceClass: Int? = null): DeviceIconType {
+    if (deviceClass != null) {
+        when (deviceClass) {
+            BluetoothClass.Device.AUDIO_VIDEO_LOUDSPEAKER,
+            BluetoothClass.Device.AUDIO_VIDEO_PORTABLE_AUDIO,
+            BluetoothClass.Device.AUDIO_VIDEO_HIFI_AUDIO -> return DeviceIconType.SPEAKER
+            BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES -> return DeviceIconType.OVER_EAR
+        }
+    }
     val n = name.lowercase()
     return when {
+        "speaker" in n || "soundbar" in n || "homepod" in n || "soundlink" in n ||
+            "revolve" in n || "marshall" in n || "sonos" in n || "beosound" in n ||
+            "harman" in n || "srs-" in n || "flip" in n || "charge" in n ||
+            "pulse" in n || "clip" in n || "xtreme" in n || "motion" in n ||
+            "boom" in n || "小爱" in n || "天猫精灵" in n || "小度" in n ||
+            "音响" in n || "音箱" in n || "低音炮" in n -> DeviceIconType.SPEAKER
         "max" in n || "wh-" in n || "qc" in n || "studio" in n || "major" in n || "头戴" in n -> DeviceIconType.OVER_EAR
         "pro" in n || "buds" in n || "freebuds" in n || "wf-" in n || "fanbiya" in n || "tws" in n -> DeviceIconType.TWS_CASE
         "airpods" in n || "earpods" in n || "ear" in n -> DeviceIconType.EARBUDS
-        "speaker" in n || "soundbar" in n || "homepod" in n || "音响" in n || "音箱" in n -> DeviceIconType.SPEAKER
+        "neckband" in n || "bullets" in n || "wi-" in n || "颈挂" in n || "挂脖" in n -> DeviceIconType.GENERIC
         else -> DeviceIconType.GENERIC
     }
 }

@@ -33,7 +33,9 @@ object TaskReminderScheduler {
             reminderId = reminder.id,
             title = reminder.title,
             note = reminder.note,
-            triggerAtMs = reminder.triggerAtMs
+            triggerAtMs = reminder.triggerAtMs,
+            isAlarm = reminder.isAlarm,
+            ringtoneUri = reminder.ringtoneUri
         )
     }
 
@@ -49,7 +51,9 @@ object TaskReminderScheduler {
             reminderId = TEST_REMINDER_ID,
             title = "聆光 · 后台提醒测试成功",
             note = "即使你已回到桌面或锁屏，也能准时收到日程与待办提醒！",
-            triggerAtMs = triggerAt
+            triggerAtMs = triggerAt,
+            isAlarm = false,
+            ringtoneUri = null
         )
     }
 
@@ -58,10 +62,12 @@ object TaskReminderScheduler {
         reminderId: Long,
         title: String,
         note: String,
-        triggerAtMs: Long
+        triggerAtMs: Long,
+        isAlarm: Boolean,
+        ringtoneUri: String?
     ) {
         val am = appCtx.getSystemService(AlarmManager::class.java) ?: return
-        val pi = buildPendingIntent(appCtx, reminderId, title, note)
+        val pi = buildPendingIntent(appCtx, reminderId, title, note, isAlarm, ringtoneUri)
         val showPi = PendingIntent.getActivity(
             appCtx,
             requestCodeFor(reminderId) + 10000,
@@ -129,13 +135,19 @@ object TaskReminderScheduler {
         context: Context,
         reminderId: Long,
         title: String,
-        note: String
+        note: String,
+        isAlarm: Boolean,
+        ringtoneUri: String?
     ): PendingIntent {
         val intent = Intent(context, TaskReminderReceiver::class.java).apply {
             action = TaskReminderReceiver.ACTION_TRIGGER_REMINDER
             putExtra(TaskReminderReceiver.EXTRA_REMINDER_ID, reminderId)
             putExtra(TaskReminderReceiver.EXTRA_TITLE, title)
             putExtra(TaskReminderReceiver.EXTRA_NOTE, note)
+            putExtra(TaskReminderReceiver.EXTRA_IS_ALARM, isAlarm)
+            if (!ringtoneUri.isNullOrBlank()) {
+                putExtra(TaskReminderReceiver.EXTRA_RINGTONE_URI, ringtoneUri)
+            }
         }
         return PendingIntent.getBroadcast(
             context,

@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -26,10 +27,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.calmbuds.service.TaskAlarmService
 import com.example.calmbuds.ui.components.GlassButton
 import com.example.calmbuds.ui.components.GlassButtonTone
 import com.example.calmbuds.ui.components.GlassCard
@@ -49,19 +53,37 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun CalendarReminderSheet(
     hasCalendarPermission: Boolean,
+    defaultAlarmRingtoneUri: String?,
+    defaultAlarmRingtoneTitle: String,
+    onPickAlarmRingtone: () -> Unit,
     onRequestCalendarPermission: () -> Unit,
-    onSave: (title: String, note: String, eventTimeMs: Long, remindBeforeMinutes: Int, syncToCalendar: Boolean) -> Unit,
+    onSave: (
+        title: String,
+        note: String,
+        eventTimeMs: Long,
+        remindBeforeMinutes: Int,
+        syncToCalendar: Boolean,
+        isAlarm: Boolean,
+        ringtoneUri: String?,
+        ringtoneTitle: String?
+    ) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val nowTime = remember { LocalTime.now().plusMinutes(30) }
     var title by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var dayOffset by remember { mutableIntStateOf(0) } // 0=今天, 1=明天, 2=后天
     var hour by remember { mutableIntStateOf(nowTime.hour) }
-    var minute by remember { mutableIntStateOf((nowTime.minute / 5) * 5) }
+    var minute by remember { mutableIntStateOf(nowTime.minute) }
     var remindBeforeMin by remember { mutableIntStateOf(0) }
+    var remindModeIndex by remember { mutableIntStateOf(0) } // 0=普通通知, 1=闹铃提醒
     var syncToCalendar by remember(hasCalendarPermission) { mutableStateOf(hasCalendarPermission) }
     var showEmptyError by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose { TaskAlarmService.stopPreview() }
+    }
 
     val zone = remember { ZoneId.systemDefault() }
     val previewDate = remember(dayOffset) { LocalDate.now(zone).plusDays(dayOffset.toLong()) }
@@ -193,16 +215,6 @@ fun CalendarReminderSheet(
                     GlassChip(label = "1小时后", selected = false, onClick = {
                         applyQuickPreset(System.currentTimeMillis() + 60L * 60_000L)
                     })
-                    GlassChip(label = "今晚 20:00", selected = false, onClick = {
-                        dayOffset = 0
-                        hour = 20
-                        minute = 0
-                    })
-                    GlassChip(label = "明天 09:00", selected = false, onClick = {
-                        dayOffset = 1
-                        hour = 9
-                        minute = 0
-                    })
                 }
             }
 
@@ -261,10 +273,84 @@ fun CalendarReminderSheet(
                         TimeStepperColumn(
                             label = "分",
                             valueText = "%02d".format(minute),
-                            onMinus = { minute = (minute + 55) % 60 },
-                            onPlus = { minute = (minute + 5) % 60 }
+                            onMinus = { minute = (minute + 59) % 60 },
+                            onPlus = { minute = (minute + 1) % 60 }
                         )
                     }
+                }
+            }
+
+            // Reminder delivery mode: Standard Notification vs. System Ringtone Alarm
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("提醒方式", color = CalmColors.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                GlassSlidingSegmentedControl(
+                    items = listOf("普通通知", "闹铃提醒"),
+                    selectedIndex = remindModeIndex,
+                    onSelectIndex = { idx ->
+                        remindModeIndex = idx
+                        if (idx == 0) TaskAlarmService.stopPreview()
+                    },
+                    height = 38.dp,
+                    fontSize = 12.5.sp
+                )
+                if (remindModeIndex == 1) {
+                    GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "闹铃铃声",
+                                    color = CalmColors.TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                                Text(
+                                    text = defaultAlarmRingtoneTitle,
+                                    color = CalmColors.TextPrimary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = "试听",
+                                color = CalmColors.SafeGreen,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(CalmColors.SafeGreen.copy(alpha = 0.14f))
+                                    .clickable {
+                                        TaskAlarmService.previewRingtone(context, defaultAlarmRingtoneUri)
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 6.dp)
+                            )
+                            Text(
+                                text = "系统铃声 ›",
+                                color = CalmColors.AccentBlue,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(CalmColors.AccentSoft)
+                                    .clickable {
+                                        TaskAlarmService.stopPreview()
+                                        onPickAlarmRingtone()
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "闹铃模式使用系统闹铃通道持续响铃与震动（60 秒自动停止），并支持选择手机系统铃声。",
+                        color = CalmColors.TextMuted,
+                        fontSize = 11.sp
+                    )
                 }
             }
 
@@ -320,7 +406,17 @@ fun CalendarReminderSheet(
                     if (title.isBlank()) {
                         showEmptyError = true
                     } else {
-                        onSave(title.trim(), note.trim(), effectiveEpochMs, remindBeforeMin, syncToCalendar)
+                        val isAlarm = remindModeIndex == 1
+                        onSave(
+                            title.trim(),
+                            note.trim(),
+                            effectiveEpochMs,
+                            remindBeforeMin,
+                            syncToCalendar,
+                            isAlarm,
+                            if (isAlarm) defaultAlarmRingtoneUri else null,
+                            if (isAlarm) defaultAlarmRingtoneTitle else null
+                        )
                         onDismiss()
                     }
                 },

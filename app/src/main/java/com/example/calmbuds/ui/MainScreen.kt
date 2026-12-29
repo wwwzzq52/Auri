@@ -72,7 +72,8 @@ fun CalmBudsApp(
     calendarState: CalendarScheduleUiState,
     onRequestCalendarPermission: () -> Unit,
     onRefreshCalendar: () -> Unit,
-    onCreateTaskReminder: (String, String, Long, Int, Boolean) -> Unit,
+    onCreateTaskReminder: (String, String, Long, Int, Boolean, Boolean, String?, String?) -> Unit,
+    onPickAlarmRingtone: () -> Unit,
     onTestTaskReminder: () -> Unit,
     onOpenSystemCalendarEvent: (Long) -> Unit,
     onToggleTaskCompleted: (Long, Boolean) -> Unit,
@@ -409,6 +410,9 @@ fun CalmBudsApp(
                 if (showNewReminder) {
                     CalendarReminderSheet(
                         hasCalendarPermission = calendarState.hasCalendarPermission,
+                        defaultAlarmRingtoneUri = calendarState.defaultAlarmRingtoneUri,
+                        defaultAlarmRingtoneTitle = calendarState.defaultAlarmRingtoneTitle,
+                        onPickAlarmRingtone = onPickAlarmRingtone,
                         onRequestCalendarPermission = onRequestCalendarPermission,
                         onSave = onCreateTaskReminder,
                         onDismiss = { showNewReminder = false }

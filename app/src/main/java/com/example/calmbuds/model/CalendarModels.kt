@@ -27,7 +27,10 @@ data class UserTaskReminder(
     val remindBeforeMinutes: Int,
     val isCompleted: Boolean,
     val syncedCalendarEventId: Long?,
-    val createdAtMs: Long
+    val createdAtMs: Long,
+    val isAlarm: Boolean = false,
+    val ringtoneUri: String? = null,
+    val ringtoneTitle: String? = null
 )
 
 data class AddReminderResult(
@@ -42,5 +45,7 @@ data class CalendarScheduleUiState(
     val isLoading: Boolean = false,
     val upcomingEvents: List<CalendarEventItem> = emptyList(),
     val taskReminders: List<UserTaskReminder> = emptyList(),
-    val statusNote: String = ""
+    val statusNote: String = "",
+    val defaultAlarmRingtoneUri: String? = null,
+    val defaultAlarmRingtoneTitle: String = "系统默认闹铃"
 )

@@ -60,7 +60,7 @@ import com.example.calmbuds.model.StatsSnapshot
 import com.example.calmbuds.model.formatSharePercent
 import com.example.calmbuds.service.DeviceOrbMediaStore
 import com.example.calmbuds.ui.components.AuroraEnergyOrbContainer
-import com.example.calmbuds.ui.components.DeviceArtwork
+import com.example.calmbuds.ui.components.Device3DTurntable
 import com.example.calmbuds.ui.components.DeviceOrbStyle
 import com.example.calmbuds.ui.components.DeviceOrbStyleStore
 import com.example.calmbuds.ui.components.DurationHeadline
@@ -188,7 +188,7 @@ fun DevicesTab(
             }
         }
 
-        // Sleek 4-pill frosted animation gallery switcher (涟漪 | 星轨 | 极光 | 自定义)
+        // Sleek 3-pill frosted animation gallery switcher (极光 | 星轨 | 自定义)
         Row(
             modifier = Modifier
                 .padding(bottom = 10.dp)
@@ -238,6 +238,7 @@ fun DevicesTab(
             devices = devices,
             headset = headset,
             topIndex = safeTop,
+            dragFraction = cardDragFraction,
             onDragFractionChange = { cardDragFraction = it },
             onAdvanceNext = { dir ->
                 if (cardCount > 1) {
@@ -307,6 +308,7 @@ private fun DraggableDeviceCardStack(
     devices: List<DeviceUsageStat>,
     headset: HeadsetInfo,
     topIndex: Int,
+    dragFraction: Float,
     onDragFractionChange: (Float) -> Unit,
     onAdvanceNext: (Float) -> Unit,
     onDeviceClick: (DeviceUsageStat) -> Unit,
@@ -468,6 +470,7 @@ private fun DraggableDeviceCardStack(
                             headset = headset,
                             isConnected = isConnected,
                             interactive = depth == 0,
+                            dragFraction = if (depth == 0) dragFraction else 0f,
                             onClick = { onDeviceClick(stat) },
                             onLongClick = { onDeviceLongClick(stat) }
                         )
@@ -489,6 +492,7 @@ private fun DeviceStackCardContent(
     headset: HeadsetInfo,
     isConnected: Boolean,
     interactive: Boolean,
+    dragFraction: Float,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -563,7 +567,15 @@ private fun DeviceStackCardContent(
                     .weight(1f),
                 contentAlignment = Alignment.Center
             ) {
-                DeviceArtwork(type = stat.device.iconType, size = 112.dp)
+                Device3DTurntable(
+                    type = stat.device.iconType,
+                    darkSurface = CalmColors.isDark,
+                    animateRotation = interactive,
+                    extraYawDeg = if (interactive) dragFraction * 48f else 0f,
+                    modifier = Modifier
+                        .width(168.dp)
+                        .height(132.dp)
+                )
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {

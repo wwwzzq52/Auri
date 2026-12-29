@@ -7,6 +7,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -185,6 +186,28 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { }
 
+    private val alarmRingtonePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != RESULT_OK) return@registerForActivityResult
+        val data = result.data ?: return@registerForActivityResult
+        val pickedUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+        }
+        val title = if (pickedUri != null) {
+            runCatching { RingtoneManager.getRingtone(this, pickedUri)?.getTitle(this) }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() } ?: "系统铃声"
+        } else {
+            "系统默认闹铃"
+        }
+        calendarRepo.setDefaultAlarmRingtone(pickedUri?.toString(), title)
+        Toast.makeText(this, "已选择闹铃铃声：$title", Toast.LENGTH_SHORT).show()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         ThemePreferenceStore.init(applicationContext)
         DeviceOrbStyleStore.init(applicationContext)
@@ -266,18 +289,45 @@ class MainActivity : ComponentActivity() {
                 calendarState = calendarState,
                 onRequestCalendarPermission = ::requestCalendarPermissions,
                 onRefreshCalendar = { calendarRepo.refresh() },
-                onCreateTaskReminder = { title, note, eventMs, beforeMin, syncCal ->
+                onCreateTaskReminder = { title, note, eventMs, beforeMin, syncCal, isAlarm, ringtoneUri, ringtoneTitle ->
                     requestNotificationPermissionIfNeeded()
-                    val result = calendarRepo.addTaskReminder(title, note, eventMs, beforeMin, syncCal)
+                    val result = calendarRepo.addTaskReminder(
+                        title = title,
+                        note = note,
+                        eventTimeMs = eventMs,
+                        remindBeforeMinutes = beforeMin,
+                        syncToSystemCalendar = syncCal,
+                        isAlarm = isAlarm,
+                        ringtoneUri = ringtoneUri,
+                        ringtoneTitle = ringtoneTitle
+                    )
+                    val modeLabel = if (isAlarm) "闹铃" else "提醒"
                     val msg = when {
                         !result.saved -> "创建失败，请检查标题"
                         result.syncedCalendarEventId != null ->
-                            "已设置提醒，并同步至系统日历「${result.syncedCalendarName ?: "日历"}」"
+                            "已设置${modeLabel}，并同步至系统日历「${result.syncedCalendarName ?: "日历"}」"
                         syncCal && !result.syncError.isNullOrBlank() ->
-                            "已设置本地提醒（日历同步失败：${result.syncError}）"
-                        else -> "已保存提醒，到点将响铃通知"
+                            "已设置本地${modeLabel}（日历同步失败：${result.syncError}）"
+                        else -> if (isAlarm) "已保存闹铃，到点将使用系统铃声响铃" else "已保存提醒，到点将通知"
                     }
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                },
+                onPickAlarmRingtone = {
+                    val curUriStr = calendarRepo.state.value.defaultAlarmRingtoneUri
+                    val existingUri = curUriStr?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    val picker = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "选择闹铃提醒铃声")
+                        if (existingUri != null) {
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, existingUri)
+                        }
+                    }
+                    runCatching { alarmRingtonePickerLauncher.launch(picker) }.onFailure {
+                        Toast.makeText(this, "当前系统不支持打开铃声选择器", Toast.LENGTH_SHORT).show()
+                    }
                 },
                 onTestTaskReminder = {
                     requestNotificationPermissionIfNeeded()

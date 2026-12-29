@@ -44,10 +44,27 @@ class CalendarScheduleRepository private constructor(context: Context) {
     private val _state = MutableStateFlow(
         CalendarScheduleUiState(
             hasCalendarPermission = hasReadPermission() && hasWritePermission(),
-            taskReminders = loadRemindersLocked()
+            taskReminders = loadRemindersLocked(),
+            defaultAlarmRingtoneUri = prefs.getString(KEY_DEFAULT_ALARM_URI, null),
+            defaultAlarmRingtoneTitle = prefs.getString(KEY_DEFAULT_ALARM_TITLE, null)
+                ?.takeIf { it.isNotBlank() } ?: "系统默认闹铃"
         )
     )
     val state: StateFlow<CalendarScheduleUiState> = _state.asStateFlow()
+
+    fun setDefaultAlarmRingtone(uri: String?, title: String) {
+        val cleanTitle = title.ifBlank { "系统默认闹铃" }
+        prefs.edit().apply {
+            if (uri.isNullOrBlank()) remove(KEY_DEFAULT_ALARM_URI) else putString(KEY_DEFAULT_ALARM_URI, uri)
+            putString(KEY_DEFAULT_ALARM_TITLE, cleanTitle)
+        }.apply()
+        _state.update {
+            it.copy(
+                defaultAlarmRingtoneUri = uri?.takeIf { s -> s.isNotBlank() },
+                defaultAlarmRingtoneTitle = cleanTitle
+            )
+        }
+    }
 
     fun hasReadPermission(): Boolean =
         ContextCompat.checkSelfPermission(
@@ -89,7 +106,10 @@ class CalendarScheduleRepository private constructor(context: Context) {
         note: String,
         eventTimeMs: Long,
         remindBeforeMinutes: Int,
-        syncToSystemCalendar: Boolean
+        syncToSystemCalendar: Boolean,
+        isAlarm: Boolean = false,
+        ringtoneUri: String? = null,
+        ringtoneTitle: String? = null
     ): AddReminderResult {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return AddReminderResult(saved = false, syncError = "标题为空")
@@ -128,7 +148,10 @@ class CalendarScheduleRepository private constructor(context: Context) {
             remindBeforeMinutes = safeBefore,
             isCompleted = false,
             syncedCalendarEventId = syncedEventId,
-            createdAtMs = id
+            createdAtMs = id,
+            isAlarm = isAlarm,
+            ringtoneUri = ringtoneUri?.takeIf { it.isNotBlank() },
+            ringtoneTitle = ringtoneTitle?.takeIf { it.isNotBlank() }
         )
 
         val updated = synchronized(lock) {
@@ -463,7 +486,10 @@ class CalendarScheduleRepository private constructor(context: Context) {
                         remindBeforeMinutes = o.optInt("remindBeforeMinutes", 0),
                         isCompleted = o.optBoolean("isCompleted", false),
                         syncedCalendarEventId = synced,
-                        createdAtMs = o.optLong("createdAtMs", o.getLong("id"))
+                        createdAtMs = o.optLong("createdAtMs", o.getLong("id")),
+                        isAlarm = o.optBoolean("isAlarm", false),
+                        ringtoneUri = if (o.isNull("ringtoneUri")) null else o.optString("ringtoneUri").takeIf { it.isNotBlank() },
+                        ringtoneTitle = if (o.isNull("ringtoneTitle")) null else o.optString("ringtoneTitle").takeIf { it.isNotBlank() }
                     )
                 )
             }
@@ -485,6 +511,9 @@ class CalendarScheduleRepository private constructor(context: Context) {
                     put("isCompleted", r.isCompleted)
                     if (r.syncedCalendarEventId != null) put("syncedId", r.syncedCalendarEventId)
                     put("createdAtMs", r.createdAtMs)
+                    put("isAlarm", r.isAlarm)
+                    if (!r.ringtoneUri.isNullOrBlank()) put("ringtoneUri", r.ringtoneUri)
+                    if (!r.ringtoneTitle.isNullOrBlank()) put("ringtoneTitle", r.ringtoneTitle)
                 }
             )
         }
@@ -495,6 +524,8 @@ class CalendarScheduleRepository private constructor(context: Context) {
         private const val TAG = "AuriCalendar"
         private const val PREFS_NAME = "calmbuds_reminders"
         private const val KEY_REMINDERS_JSON = "task_reminders_json"
+        private const val KEY_DEFAULT_ALARM_URI = "default_alarm_ringtone_uri"
+        private const val KEY_DEFAULT_ALARM_TITLE = "default_alarm_ringtone_title"
         private const val LOCAL_ACCOUNT_NAME = "Auri"
         private const val LOCAL_CALENDAR_NAME = "聆光日程"
 

@@ -209,14 +209,16 @@ class HeadsetPairingManager(
             .mapNotNull { device ->
                 val addr = safeAddress(device) ?: return@mapNotNull null
                 val major = safeMajorClass(device)
+                val fullClass = runCatching { device.bluetoothClass?.deviceClass }.getOrNull()
                 DiscoveredHeadset(
                     address = addr,
                     name = safeName(device),
                     rssi = null,
                     majorClass = major,
-                    isAudioDevice = major == BluetoothClass.Device.Major.AUDIO_VIDEO,
+                    isAudioDevice = BluetoothAudioClassifier.isAudioHeadsetImmediate(device),
                     bondState = BluetoothDevice.BOND_BONDED,
-                    typeLabel = typeLabel(device)
+                    typeLabel = typeLabel(device),
+                    deviceClass = fullClass
                 )
             }
             .filter { showAll || it.isAudioDevice }
@@ -278,14 +280,17 @@ class HeadsetPairingManager(
     private fun upsert(device: BluetoothDevice, name: String?, rssi: Int?, major: Int?) {
         val addr = safeAddress(device) ?: return
         val old = found[addr]
+        val fullClass = runCatching { device.bluetoothClass?.deviceClass }.getOrNull() ?: old?.deviceClass
         found[addr] = DiscoveredHeadset(
             address = addr,
             name = name ?: old?.name,
             rssi = rssi ?: old?.rssi,
             majorClass = major ?: old?.majorClass,
-            isAudioDevice = (major ?: old?.majorClass) == BluetoothClass.Device.Major.AUDIO_VIDEO,
+            isAudioDevice = BluetoothAudioClassifier.isAudioHeadsetImmediate(device) ||
+                (major ?: old?.majorClass) == BluetoothClass.Device.Major.AUDIO_VIDEO,
             bondState = runCatching { device.bondState }.getOrDefault(BluetoothDevice.BOND_NONE),
-            typeLabel = typeLabel(device)
+            typeLabel = typeLabel(device),
+            deviceClass = fullClass
         )
         publish()
     }

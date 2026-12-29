@@ -121,6 +121,12 @@ class BluetoothHeadsetMonitor(context: Context) {
     @Volatile
     private var lastConnectedAtMs: Long = 0L
 
+    @SuppressLint("MissingPermission")
+    fun currentDeviceClass(): Int? =
+        if (hasConnectPermission()) {
+            runCatching { lastDevice?.bluetoothClass?.deviceClass }.getOrNull()
+        } else null
+
     // Thread-safe multi-characteristic GATT Battery Service (0x180F / 0x2A19) sequential queue
     private val gattLock = Any()
     private var batteryChars: List<BluetoothGattCharacteristic> = emptyList()

@@ -1342,6 +1342,18 @@ private fun TaskReminderRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (reminder.isAlarm) {
+                    Text(
+                        text = "闹铃",
+                        color = CalmColors.WarnAmber,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(CalmColors.WarnAmber.copy(alpha = 0.16f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
                 if (onOpenCalendar != null) {
                     Text(
                         text = "已同步日历·查看",
