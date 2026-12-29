@@ -546,14 +546,14 @@ fun StatsSettingsSheet(
 
     RubberBandBottomSheet(
         onDismiss = onDismiss,
-        initialFraction = 0.78f
+        initialFraction = 0.90f
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 36.dp),
+                .padding(bottom = 56.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text("设置", color = CalmColors.TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -714,7 +714,7 @@ fun StatsSettingsSheet(
                     GlassButton(
                         text = "选择视频 (≤8s)",
                         onClick = onPickPopupWallpaperVideo,
-                        tone = GlassButtonTone.ACCENT,
+                        tone = GlassButtonTone.NEUTRAL,
                         compact = true,
                         modifier = Modifier.weight(1f)
                     )

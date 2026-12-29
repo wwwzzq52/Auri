@@ -134,7 +134,7 @@ class CalmCompanionDeviceService : CompanionDeviceService() {
     private fun handleHeadsetDisappeared(address: String?) {
         val appCtx = applicationContext
         Log.i(TAG, "Headset disappeared via CDM: addr=$address")
-        HeadsetPopupWindowManager.onHeadsetDisconnected(address)
+        HeadsetPopupWindowManager.onHeadsetDisconnected(address, appCtx)
         HeadsetLocationStore.captureSnapshotNow(appCtx, address ?: "default_headset")
     }
 

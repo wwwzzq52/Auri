@@ -71,6 +71,7 @@ class BluetoothHeadsetMonitor(context: Context) {
     private var receiverRegistered = false
     private var vendorReceiverRegistered = false
     private var audioCallbackRegistered = false
+    private var audioCallbackReadyAtMs: Long = 0L
     private var advBatteryScanActive = false
     private val stopAdvBurstRunnable = Runnable { stopBleBatteryAdvBurst() }
 
@@ -149,8 +150,12 @@ class BluetoothHeadsetMonitor(context: Context) {
                 if (a2dpProxy == null && hasConnectPermission()) {
                     openProfileProxies()
                 }
-                val cachedBat = _headsetInfo.value.takeIf { it.deviceAddress == addr }?.batteryPercent
-                onHeadsetConnectedEvent?.invoke(name, addr, cachedBat)
+                // Android immediately invokes onAudioDevicesAdded() upon registration for already-connected
+                // headsets — ignore that initial snapshot so entering the app never re-triggers the popup!
+                if (System.currentTimeMillis() >= audioCallbackReadyAtMs) {
+                    val cachedBat = _headsetInfo.value.takeIf { it.deviceAddress == addr }?.batteryPercent
+                    onHeadsetConnectedEvent?.invoke(name, addr, cachedBat)
+                }
             }
             refresh()
         }
@@ -239,6 +244,7 @@ class BluetoothHeadsetMonitor(context: Context) {
                         a2dpProxy = null
                         headsetProxy = null
                         leAudioProxy = null
+                        onHeadsetDisconnectedEvent?.invoke(null)
                     }
                     refresh()
                 }
@@ -248,8 +254,13 @@ class BluetoothHeadsetMonitor(context: Context) {
                     if (dev != null) {
                         val name = safeName(dev) ?: "蓝牙耳机"
                         val addr = safeAddress(dev)
-                        val bat = readBatteryViaReflection(dev).takeIf { it in 0..100 }
-                        onHeadsetConnectedEvent?.invoke(name, addr, bat)
+                        val alreadySame = _headsetInfo.value.isConnected &&
+                            addr != null &&
+                            addr.equals(_headsetInfo.value.deviceAddress, ignoreCase = true)
+                        if (!alreadySame) {
+                            val bat = readBatteryViaReflection(dev).takeIf { it in 0..100 }
+                            onHeadsetConnectedEvent?.invoke(name, addr, bat)
+                        }
                     }
                     refresh()
                 }
@@ -667,6 +678,7 @@ class BluetoothHeadsetMonitor(context: Context) {
 
     private fun registerAudioCallback() {
         if (audioCallbackRegistered) return
+        audioCallbackReadyAtMs = System.currentTimeMillis() + 1400L
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, mainHandler)
         audioCallbackRegistered = true
     }

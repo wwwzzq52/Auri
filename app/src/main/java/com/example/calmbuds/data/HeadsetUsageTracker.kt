@@ -53,6 +53,7 @@ class HeadsetUsageTracker private constructor(context: Context) {
     private var lastConnectedId: String? = null
     private var lastGuardedId: String? = null
     private var lastLocationCaptureMs: Long = 0L
+    private var trackerStartedAtMs: Long = 0L
 
     private val _liveEstimatedDb = MutableStateFlow(0f)
     val liveEstimatedDb: StateFlow<Float> = _liveEstimatedDb.asStateFlow()
@@ -64,6 +65,9 @@ class HeadsetUsageTracker private constructor(context: Context) {
     val connectPopupTrigger: StateFlow<Long> = _connectPopupTrigger.asStateFlow()
 
     fun start() {
+        if (trackerStartedAtMs == 0L) {
+            trackerStartedAtMs = System.currentTimeMillis()
+        }
         safeVolumeGuard.start()
         headsetMonitor.onPrimaryDeviceChanged = { device ->
             ancController.inspectDevice(device)
@@ -73,7 +77,9 @@ class HeadsetUsageTracker private constructor(context: Context) {
             wearReminder.onConnected(name)
             HeadsetLocationStore.captureSnapshotNow(appContext, addr ?: name)
             val prefs = appContext.getSharedPreferences("calmbuds_prefs", Context.MODE_PRIVATE)
-            if (prefs.getBoolean("connect_popup_enabled", true)) {
+            if (prefs.getBoolean("connect_popup_enabled", true) &&
+                !HeadsetPopupWindowManager.hasShownForCurrentSession(appContext, addr, name)
+            ) {
                 _connectPopupTrigger.value = System.currentTimeMillis()
                 HeadsetPopupWindowManager.show(
                     context = appContext,
@@ -87,7 +93,7 @@ class HeadsetUsageTracker private constructor(context: Context) {
             ensureTickLoopRunning()
         }
         headsetMonitor.onHeadsetDisconnectedEvent = { addr ->
-            HeadsetPopupWindowManager.onHeadsetDisconnected(addr)
+            HeadsetPopupWindowManager.onHeadsetDisconnected(addr, appContext)
             safeVolumeGuard.refreshStateOnly()
             wearReminder.onDisconnected()
             HeadsetLocationStore.captureSnapshotNow(appContext, addr ?: lastConnectedId ?: "default_headset")
@@ -112,17 +118,30 @@ class HeadsetUsageTracker private constructor(context: Context) {
                         initialized = true
                         lastGuardedId = addr
                         if (addr != null) {
+                            HeadsetPopupWindowManager.markSessionAlreadyShown(appContext, addr, info.deviceName)
                             safeVolumeGuard.enforceIfNeeded("INIT_CONNECTED", showSystemUi = false)
                         }
                         return@collect
                     }
                     if (addr != null && addr != lastGuardedId) {
                         lastGuardedId = addr
-                        safeVolumeGuard.enforceOnConnect("FLOW_CONNECTED")
-                        triggerConnectPopup(info)
+                        // Headsets discovered during the initial 3s proxy-binding grace window were
+                        // ALREADY connected before the user entered the app — never replay the popup!
+                        val inStartupGrace = (System.currentTimeMillis() - trackerStartedAtMs) < 3000L
+                        if (inStartupGrace) {
+                            HeadsetPopupWindowManager.markSessionAlreadyShown(appContext, addr, info.deviceName)
+                            safeVolumeGuard.enforceIfNeeded("STARTUP_CONNECTED", showSystemUi = false)
+                        } else {
+                            safeVolumeGuard.enforceOnConnect("FLOW_CONNECTED")
+                            triggerConnectPopup(info)
+                        }
                     } else if (addr == null) {
-                        lastGuardedId = null
-                        HeadsetPopupWindowManager.onHeadsetDisconnected(null)
+                        if (lastGuardedId != null) {
+                            HeadsetPopupWindowManager.onHeadsetDisconnected(lastGuardedId, appContext)
+                            lastGuardedId = null
+                        } else if (!info.isConnected) {
+                            HeadsetPopupWindowManager.onHeadsetDisconnected(null, appContext)
+                        }
                     }
                 }
             }
@@ -157,6 +176,9 @@ class HeadsetUsageTracker private constructor(context: Context) {
     private fun triggerConnectPopup(info: HeadsetInfo) {
         val prefs = appContext.getSharedPreferences("calmbuds_prefs", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("connect_popup_enabled", true)) return
+        if (HeadsetPopupWindowManager.hasShownForCurrentSession(appContext, info.deviceAddress, info.deviceName)) {
+            return
+        }
         _connectPopupTrigger.value = System.currentTimeMillis()
         HeadsetPopupWindowManager.show(
             context = appContext,

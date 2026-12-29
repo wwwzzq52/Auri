@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -82,10 +84,14 @@ fun RubberBandBottomSheet(
             val palette = CalmColors.palette
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val containerHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-                val expandedY = containerHeightPx * 0.11f
-                val halfY = containerHeightPx * (1f - initialFraction.coerceIn(0.35f, 0.85f))
+                val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+                val navBarBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+                    .coerceAtLeast(with(density) { 16.dp.toPx() })
+                val expandedY = maxOf(statusBarTopPx + with(density) { 10.dp.toPx() }, containerHeightPx * 0.055f)
+                val halfY = (containerHeightPx * (1f - initialFraction.coerceIn(0.35f, 0.92f)))
+                    .coerceAtLeast(expandedY)
                 val dismissedY = containerHeightPx
-                val maxStretchPx = with(density) { 108.dp.toPx() }
+                val maxStretchPx = with(density) { 96.dp.toPx() }
 
                 val offsetY = remember { Animatable(dismissedY) }
                 // Track raw undamped drag position so upward rubber-band stays continuous
@@ -164,12 +170,15 @@ fun RubberBandBottomSheet(
                     object : NestedScrollConnection {
                         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                             val dy = available.y
-                            // Dragging upward while sheet is not yet fully expanded: expand sheet first
+                            // Dragging upward while sheet is not yet fully expanded: expand sheet smoothly
+                            // and consume ONLY the exact delta needed to reach expandedY so inner scroll flows seamlessly!
                             if (dy < 0f && offsetY.value > expandedY + 0.5f) {
-                                rawDragY += dy
-                                val next = applyRubberBand(rawDragY)
+                                val distToExpand = offsetY.value - expandedY
+                                val consumedY = maxOf(dy, -distToExpand)
+                                val next = (offsetY.value + consumedY).coerceAtLeast(expandedY)
+                                rawDragY = next
                                 scope.launch { offsetY.snapTo(next) }
-                                return Offset(0f, dy)
+                                return Offset(0f, consumedY)
                             }
                             return Offset.Zero
                         }
@@ -189,7 +198,7 @@ fun RubberBandBottomSheet(
                             }
                             // Inner list reached bottom and user pulls up -> rubber-band over-stretch
                             if (dy < 0f && source == NestedScrollSource.UserInput && offsetY.value <= expandedY + 1f) {
-                                rawDragY += dy
+                                rawDragY = minOf(rawDragY, offsetY.value) + dy
                                 val next = applyRubberBand(rawDragY)
                                 scope.launch { offsetY.snapTo(next) }
                                 return Offset(0f, dy)
@@ -276,7 +285,6 @@ fun RubberBandBottomSheet(
                                 )
                             }
                         }
-                        .navigationBarsPadding()
                 ) {
                     // Dedicated rubber-band drag handle area
                     Box(
@@ -317,9 +325,9 @@ fun RubberBandBottomSheet(
                         )
                     }
 
-                    // Keep scrollable content strictly inside the visible screen viewport at ANY sheet height
-                    // so bottom items (like paired devices) are never clipped off-screen!
-                    val hiddenBottomPx = (offsetY.value - expandedY + maxStretchPx).coerceAtLeast(0f)
+                    // Keep scrollable content strictly above the visible screen bottom AND system nav bar
+                    // at ANY sheet height so bottom buttons (like 清空统计记录) are always 100% visible & tappable!
+                    val hiddenBottomPx = (offsetY.value - expandedY + maxStretchPx + navBarBottomPx).coerceAtLeast(navBarBottomPx)
                     val hiddenBottomDp = with(density) { hiddenBottomPx.toDp() }
                     Column(
                         modifier = Modifier

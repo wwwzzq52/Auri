@@ -144,9 +144,12 @@ fun CalmBudsApp(
     var showHearingTest by remember { mutableStateOf(false) }
     var showSpatialAudio by remember { mutableStateOf(false) }
     var showConnectPopup by remember { mutableStateOf(false) }
+    val initialConnectTrigger = remember { connectPopupTrigger }
 
     LaunchedEffect(connectPopupTrigger) {
-        if (connectPopupTrigger > 0L && !hasOverlayPermission) {
+        // Only show in-app fallback popup for NEW connections occurring while inside the app —
+        // never replay a popup when entering the app after the headset is already connected!
+        if (connectPopupTrigger > initialConnectTrigger && !hasOverlayPermission) {
             showConnectPopup = true
         }
     }

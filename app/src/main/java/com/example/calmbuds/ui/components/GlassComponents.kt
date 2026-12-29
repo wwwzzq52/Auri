@@ -1797,7 +1797,6 @@ fun FloatingBottomNavBar(
                             if (!dragging) {
                                 dragging = true
                                 isLongDragging = true
-                                performButtonHaptic(view, context, strong = true)
                                 val frac = xToFraction(downPos.x)
                                 dragFraction = frac
                                 val idx = xToTabIndex(downPos.x)
@@ -1830,7 +1829,6 @@ fun FloatingBottomNavBar(
                                     holdJob.cancel()
                                     dragging = true
                                     isLongDragging = true
-                                    performButtonHaptic(view, context, strong = true)
                                     lastHapticIndex = xToTabIndex(lastPos.x)
                                 }
 
@@ -1854,10 +1852,8 @@ fun FloatingBottomNavBar(
                                 if (tabs[finalIdx] != latestSelectedTab) {
                                     latestOnSelectTab(tabs[finalIdx])
                                 }
-                                performButtonHaptic(view, context, strong = false)
                             } else if (!movedTooFarForTap) {
                                 val tapIdx = xToTabIndex(lastPos.x)
-                                performButtonHaptic(view, context, strong = false)
                                 if (tabs[tapIdx] != latestSelectedTab) {
                                     latestOnSelectTab(tabs[tapIdx])
                                 }

@@ -47,6 +47,7 @@ class HeadsetConnectReceiver : BroadcastReceiver() {
             action == ACTION_HTC_QUICKBOOT_POWERON ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED
         ) {
+            HeadsetPopupWindowManager.onHeadsetDisconnected(null, appCtx)
             armBackgroundListeners(appCtx)
             return
         }
@@ -56,7 +57,7 @@ class HeadsetConnectReceiver : BroadcastReceiver() {
             if (btState == BluetoothAdapter.STATE_ON) {
                 armBackgroundListeners(appCtx)
             } else if (btState == BluetoothAdapter.STATE_OFF || btState == BluetoothAdapter.STATE_TURNING_OFF) {
-                HeadsetPopupWindowManager.onHeadsetDisconnected(null)
+                HeadsetPopupWindowManager.onHeadsetDisconnected(null, appCtx)
             }
             return
         }
@@ -71,7 +72,7 @@ class HeadsetConnectReceiver : BroadcastReceiver() {
         val address = runCatching { device.address }.getOrNull()
 
         if (action == BluetoothDevice.ACTION_ACL_DISCONNECTED) {
-            HeadsetPopupWindowManager.onHeadsetDisconnected(address)
+            HeadsetPopupWindowManager.onHeadsetDisconnected(address, appCtx)
             HeadsetLocationStore.captureSnapshotNow(appCtx, address ?: "default_headset")
             return
         }
@@ -86,7 +87,7 @@ class HeadsetConnectReceiver : BroadcastReceiver() {
                 val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
                 val prev = intent.getIntExtra(BluetoothProfile.EXTRA_PREVIOUS_STATE, -1)
                 if (state == BluetoothProfile.STATE_DISCONNECTED) {
-                    HeadsetPopupWindowManager.onHeadsetDisconnected(address)
+                    HeadsetPopupWindowManager.onHeadsetDisconnected(address, appCtx)
                     ConnectDecision.IGNORE
                 } else if (state == BluetoothProfile.STATE_CONNECTED && prev != BluetoothProfile.STATE_CONNECTED) {
                     ConnectDecision.IMMEDIATE
@@ -98,7 +99,7 @@ class HeadsetConnectReceiver : BroadcastReceiver() {
                 val state = intent.getIntExtra(BluetoothAdapter.EXTRA_CONNECTION_STATE, -1)
                 val prev = intent.getIntExtra(BluetoothAdapter.EXTRA_PREVIOUS_CONNECTION_STATE, -1)
                 if (state == BluetoothAdapter.STATE_DISCONNECTED) {
-                    HeadsetPopupWindowManager.onHeadsetDisconnected(address)
+                    HeadsetPopupWindowManager.onHeadsetDisconnected(address, appCtx)
                     ConnectDecision.IGNORE
                 } else if (state == BluetoothAdapter.STATE_CONNECTED && prev != BluetoothAdapter.STATE_CONNECTED) {
                     if (knownTracked || BluetoothAudioClassifier.isAudioHeadsetImmediate(device)) {

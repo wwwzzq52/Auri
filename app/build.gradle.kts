@@ -19,8 +19,8 @@ android {
         applicationId = "com.example.calmbuds"
         minSdk = 28 // Android 9+ required for DynamicsProcessing API
         targetSdk = 37
-        versionCode = 15
-        versionName = "2.1.0"
+        versionCode = 16
+        versionName = "2.1.1"
 
         // Phase 3: Uncomment when integrating RNNoise via NDK/CMake
         // externalNativeBuild {

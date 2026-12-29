@@ -81,8 +81,12 @@ object HeadsetPopupWindowManager {
     private var videoLoopGuardRunnable: Runnable? = null
     private var lastShownMs: Long = 0L
     private var lastSessionAddress: String? = null
+    private var lastSessionName: String? = null
     private var lastSessionTriggerMs: Long = 0L
 
+    private const val PREFS_NAME = "calmbuds_prefs"
+    private const val KEY_POPUP_SHOWN_SESSION = "popup_shown_session_key"
+    private const val KEY_POPUP_SHOWN_NAME = "popup_shown_session_name"
     private const val FALLBACK_CHANNEL_ID = "calmbuds_connect_alert_v1"
     private const val FALLBACK_NOTIF_ID = 2048
 
@@ -285,12 +289,67 @@ object HeadsetPopupWindowManager {
         bannerView = null
     }
 
-    fun onHeadsetDisconnected(address: String?) {
+    private fun buildSessionKey(address: String?, deviceName: String?): String? {
+        return address?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+            ?: deviceName?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    fun hasShownForCurrentSession(context: Context, address: String?, deviceName: String? = null): Boolean {
+        val normAddr = address?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+        val normName = deviceName?.trim()?.takeIf { it.isNotEmpty() && it != "蓝牙耳机" }
+        if (normAddr != null && lastSessionAddress != null && normAddr.equals(lastSessionAddress, ignoreCase = true)) {
+            return true
+        }
+        if (normName != null && lastSessionName != null && normName.equals(lastSessionName, ignoreCase = true)) {
+            return true
+        }
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val savedAddr = prefs.getString(KEY_POPUP_SHOWN_SESSION, null)
+        val savedName = prefs.getString(KEY_POPUP_SHOWN_NAME, null)
+        if (normAddr != null && savedAddr != null && normAddr.equals(savedAddr, ignoreCase = true)) {
+            return true
+        }
+        if (normName != null && savedName != null && normName.equals(savedName, ignoreCase = true)) {
+            return true
+        }
+        val fallbackKey = buildSessionKey(address, deviceName)
+        return fallbackKey != null && savedAddr != null && fallbackKey.equals(savedAddr, ignoreCase = true)
+    }
+
+    fun markSessionAlreadyShown(context: Context, address: String?, deviceName: String? = null) {
+        val normAddr = address?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+        val normName = deviceName?.trim()?.takeIf { it.isNotEmpty() && it != "蓝牙耳机" }
+        val key = buildSessionKey(address, deviceName) ?: return
+        lastSessionAddress = normAddr ?: key
+        if (normName != null) lastSessionName = normName
+        lastSessionTriggerMs = System.currentTimeMillis()
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_POPUP_SHOWN_SESSION, normAddr ?: key)
+            .apply {
+                if (normName != null) putString(KEY_POPUP_SHOWN_NAME, normName)
+            }
+            .apply()
+    }
+
+    fun onHeadsetDisconnected(address: String?, context: Context? = null) {
+        if (context != null) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val saved = prefs.getString(KEY_POPUP_SHOWN_SESSION, null)
+            if (address == null || saved == null || address.equals(saved, ignoreCase = true)) {
+                prefs.edit()
+                    .remove(KEY_POPUP_SHOWN_SESSION)
+                    .remove(KEY_POPUP_SHOWN_NAME)
+                    .apply()
+            }
+        }
         mainHandler.post {
             if (address == null || lastSessionAddress == null ||
                 address.equals(lastSessionAddress, ignoreCase = true)
             ) {
                 lastSessionAddress = null
+                lastSessionName = null
                 lastSessionTriggerMs = 0L
             }
         }
@@ -340,13 +399,9 @@ object HeadsetPopupWindowManager {
 
         mainHandler.post {
             val now = System.currentTimeMillis()
-            val incomingKey = deviceAddress?.uppercase()?.takeIf { it.isNotBlank() } ?: deviceName
-            val sameRecentSession = !forceShow &&
-                now - lastSessionTriggerMs < 12_000L &&
-                lastSessionAddress != null &&
-                incomingKey.equals(lastSessionAddress, ignoreCase = true)
+            val alreadyShownThisSession = !forceShow && hasShownForCurrentSession(appCtx, deviceAddress, deviceName)
 
-            if (sameRecentSession) {
+            if (alreadyShownThisSession) {
                 if (rootView != null) {
                     updateDisplayedValues(deviceName, leftBattery, rightBattery, caseBattery, null)
                 }
@@ -354,8 +409,7 @@ object HeadsetPopupWindowManager {
             }
 
             if (!forceShow) {
-                lastSessionAddress = incomingKey
-                lastSessionTriggerMs = now
+                markSessionAlreadyShown(appCtx, deviceAddress, deviceName)
             }
             lastShownMs = now
 
