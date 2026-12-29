@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Android%209%20~%2017-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 9~17" />
-  <img src="https://img.shields.io/badge/Language-Kotlin%202.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.0" />
+  <img src="https://img.shields.io/badge/Language-Kotlin%202.2-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.2" />
   <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
   <a href="https://github.com/xxxadministrator-beep/Auri/releases/latest">
     <img src="https://img.shields.io/badge/Latest-v2.1.1-0EA5E9?style=flat-square" alt="Latest v2.1.1" />
@@ -84,20 +84,21 @@
 - **自定义久戴提醒**：内置 30 分钟、60 分钟快捷档，也支持任意秒 / 分钟 / 小时自定义阈值；连续佩戴超时后触发轻柔震动、系统通知与顶部悬浮提醒卡片，摘下耳机休息 3 分钟以上自动清零。
 
 ### 5. 实用耳机工具箱（真·单耳独立发声）
-- **查找耳机**：顶部直接呈现地图记录最后一次佩戴位置，支持一键跳转导航；近场寻物时支持 **左耳 / 右耳 / 双耳** 播放渐进式高频蜂鸣（音量由小到大防误触伤耳，仅耳机发声不吵手机外放）。
+- **查找耳机（全中国主流地图适配）**：内置地图自动完成 WGS-84 → GCJ-02 精准纠偏（海外自动切换 OpenStreetMap），支持一键唤起 **高德地图 / 百度地图（BD-09） / 腾讯地图 / 华为花瓣地图** 及其他任意支持 `geo:` 协议的地图应用；近场寻物支持 **左耳 / 右耳 / 双耳** 渐进式高频蜂鸣（仅耳机发声不吵手机外放）。
 - **高频声波清灰 / 排水**：内置 165Hz 低频振动排水与高频扫频清灰模式，支持双耳、仅左耳、仅右耳独立清理。
 - **低延迟零串扰直通**：针对部分 Android 机型默认通道挂载系统空间音效导致左右耳串音的问题，寻物、清灰与测听全面直连原生 48kHz 低延迟零音效通道，实现真正的单耳独立播放。
 
-### 6. Apple iOS 26 液态玻璃美学 & 极光能量光环交互
-- **真·AGSL 光学折射液态玻璃**：遵循 Apple iOS 26 HIG「内容层克制、浮空控件层液态玻璃」原则，全站统一克制蓝调图标，底部极简纯图标悬浮胶囊（左设备 · 中今天 · 右统计，默认打开「今天」）在 Android 13～17 上启用 **AGSL `RuntimeShader` 曲面折射透镜 + 28dp GPU 高斯模糊**，支持按压下沉与松手静音弹性回弹。
-- **设备页交互式「极光能量光环」**：基于 GPU 着色器绘制钴蓝 / 电光紫 / 兰花粉交织的流体能量光环，手指轻触、拖动或下方甩卡切换设备时迸发暖琥珀金流光与星尘微粒；搭配跟手倾斜、按滑动速度飞出补位的多设备堆叠卡片。
-- **全周期数据可视化**：本地 SQLite 离线记录日 / 周 / 月 / 累计佩戴数据，首页配备实时 GPS 天气栏与「今日佩戴时段」柱形 + 折线组合图（未佩戴时段不可误触），统计页新增「本周佩戴时长」交互式双色平滑贝塞尔折线图。
+### 6. Apple iOS 26 液态玻璃美学、四套交互光效画廊 & 日历日程提醒
+- **真·AGSL 光学折射液态玻璃**：底部极简纯图标悬浮胶囊（左设备 · 中今天 · 右统计）在 Android 13～17 上启用 **AGSL `RuntimeShader` 曲面折射透镜 + GPU 高斯模糊**，支持按压下沉与松手静音弹性回弹。
+- **设备页 4 套明暗双适配光效画廊**：内置 **水波（默认，澄澈声学涟漪） / 棱镜（液态光学折光） / 星轨（精密声学日晷） / 极光（重构丝绸星云）** 四种实时互动光效，明亮主题温润通透、深色主题深邃立体，一键切换即时预览。
+- **统计页接入系统日历与待办提醒**：支持授权读取手机系统日历未来 7 天日程、一键为日历事件开启提前提醒、新建待办提醒并可选同步写入系统日历；到点触发通知 + 轻柔震动 + 悬浮玻璃提醒卡片。
+- **全周期数据可视化**：本地 SQLite 离线记录日 / 周 / 月 / 累计佩戴数据（跨小时会话精准拆分），首页配备实时 GPS 天气栏与「今日佩戴时段」柱形 + 折线组合图，统计页配备「本周佩戴时长」交互式双色平滑贝塞尔折线图。
 
 ---
 
 ## 技术栈与项目结构
 
-- **语言与框架**：Kotlin 2.0 + Jetpack Compose（Material 3）+ Coroutines / StateFlow
+- **语言与框架**：Kotlin 2.2 + Jetpack Compose（Material 3）+ Coroutines / StateFlow
 - **目标版本**：`compileSdk = 37`（Android 17），`targetSdk = 37`，`minSdk = 28`（Android 9+）
 - **核心模块**：
   ```text
@@ -115,7 +116,7 @@
 
 ## 开发者本地编译运行（普通用户请看上方「下载与安装」）
 
-1. 安装 **Android Studio**（建议配置 **JDK 17** 作为 Gradle JDK）。
+1. 安装 **Android Studio**（建议配置 **JDK 17** 作为 Gradle JDK，并安装 **Android SDK 37 / build-tools 36.0.0**）。
 2. 克隆本仓库并打开项目目录：
    ```bash
    git clone https://github.com/xxxadministrator-beep/Auri.git
@@ -124,15 +125,23 @@
    ```bash
    ./gradlew :app:assembleDebug
    ```
-4. 如需发布签名版 APK，可在项目根目录 `keystore/` 放入签名文件并通过环境变量 `CALMBUDS_STORE_PASS` / `CALMBUDS_KEY_PASS` 传入密码后运行 `./gradlew :app:assembleRelease`。
+4. 如需发布签名版 APK，可在项目根目录 `keystore/` 放入签名文件，并同时设置环境变量 `CALMBUDS_STORE_PASS`、`CALMBUDS_KEY_PASS`（可选 `CALMBUDS_KEY_ALIAS`，默认 `calmbuds`）后运行 `./gradlew :app:assembleRelease`。
 
 ---
 
-## 权限说明
+## 权限与隐私说明
 
-聆光（Auri）为**纯本地离线应用**（仅在首页刷新天气与查找耳机加载地图瓦片时联网），所有蓝牙记录、听感曲线和佩戴数据仅保存在你的手机本地：
+聆光（Auri）**无广告、无后台行为追踪、无录音/麦克风权限**。所有蓝牙记录、听感曲线、提醒与佩戴数据均仅保存在你的手机本地：
 
 - **附近设备（蓝牙）**：读取耳机连接状态、分耳电量与快捷配对。
-- **悬浮窗权限**：在手机桌面和其他 App 上方展示开盖 3D 弹窗与久戴提醒卡片。
+- **悬浮窗权限**：在手机桌面和其他 App 上方展示开盒 3D 弹窗、久戴及日程提醒卡片。
 - **位置权限（可选）**：用于首页显示当地天气、记录耳机最后一次断开位置。
-- **通知权限（可选）**：用于久戴护耳提醒及前台保活状态栏展示。
+- **日历权限（可选）**：在统计页读取手机系统日历日程，并支持将新建提醒同步写入系统日历。
+- **通知权限（可选）**：用于久戴护耳提醒、日程到点提醒及前台保活状态栏展示。
+- **联网域名透明度**：仅在首页刷新天气（`api.open-meteo.com`；未授定位时通过 `get.geojs.io` / `ipwho.is` 获取城市级近似位置）与查找耳机加载地图瓦片（`webrd0*.is.autonavi.com` / `tile.openstreetmap.org`）时发起只读请求。
+
+---
+
+## 开源许可
+
+本项目基于 [MIT License](LICENSE) 开源。

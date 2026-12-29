@@ -24,6 +24,8 @@ import com.example.calmbuds.bluetooth.CompanionPresenceState
 import com.example.calmbuds.data.WeatherUiState
 import com.example.calmbuds.model.AncMode
 import com.example.calmbuds.model.AncUiState
+import com.example.calmbuds.model.CalendarEventItem
+import com.example.calmbuds.model.CalendarScheduleUiState
 import com.example.calmbuds.model.DeviceIconType
 import com.example.calmbuds.model.DeviceSortMode
 import com.example.calmbuds.model.DeviceUsageStat
@@ -48,6 +50,8 @@ import com.example.calmbuds.ui.components.frostedBackdropSource
 import com.example.calmbuds.ui.components.rememberFrostedBackdropState
 import com.example.calmbuds.ui.theme.AppThemeMode
 import com.example.calmbuds.ui.theme.CalmBudsTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun CalmBudsApp(
@@ -65,6 +69,13 @@ fun CalmBudsApp(
     pairing: PairingUiState,
     statsSnapshot: StatsSnapshot,
     devicesSnapshot: StatsSnapshot,
+    calendarState: CalendarScheduleUiState,
+    onRequestCalendarPermission: () -> Unit,
+    onRefreshCalendar: () -> Unit,
+    onCreateTaskReminder: (String, String, Long, Int, Boolean) -> Unit,
+    onToggleTaskCompleted: (Long, Boolean) -> Unit,
+    onDeleteTaskReminder: (Long) -> Unit,
+    onRemindSystemEvent: (CalendarEventItem) -> Unit,
     onSelectStatsPeriod: (StatsPeriod) -> Unit,
     onSelectDevicesPeriod: (StatsPeriod) -> Unit,
     onRequestBluetoothPermission: () -> Unit,
@@ -144,6 +155,7 @@ fun CalmBudsApp(
     var showHearingTest by remember { mutableStateOf(false) }
     var showSpatialAudio by remember { mutableStateOf(false) }
     var showConnectPopup by remember { mutableStateOf(false) }
+    var showNewReminder by remember { mutableStateOf(false) }
     val initialConnectTrigger = remember { connectPopupTrigger }
 
     LaunchedEffect(connectPopupTrigger) {
@@ -219,8 +231,14 @@ fun CalmBudsApp(
 
                                 MainTab.STATS -> StatsTab(
                                     stats = statsSnapshot,
+                                    calendarState = calendarState,
                                     onSelectPeriod = onSelectStatsPeriod,
-                                    onOpenSettings = { showSettings = true },
+                                    onRequestCalendarPermission = onRequestCalendarPermission,
+                                    onRefreshCalendar = onRefreshCalendar,
+                                    onOpenNewReminder = { showNewReminder = true },
+                                    onToggleTaskCompleted = onToggleTaskCompleted,
+                                    onDeleteTaskReminder = onDeleteTaskReminder,
+                                    onRemindSystemEvent = onRemindSystemEvent,
                                     onDeviceClick = { stat -> detailDeviceId = stat.device.id }
                                 )
 
@@ -250,8 +268,13 @@ fun CalmBudsApp(
 
                 // Modals
                 detailStat?.let { stat ->
-                    val sessions = remember(stat.device.id, statsSnapshot.periodTotalSec) {
-                        onLoadDeviceSessions(stat.device.id)
+                    var sessions by remember(stat.device.id) {
+                        mutableStateOf<List<ListeningSession>>(emptyList())
+                    }
+                    LaunchedEffect(stat.device.id, statsSnapshot.periodTotalSec) {
+                        sessions = withContext(Dispatchers.IO) {
+                            onLoadDeviceSessions(stat.device.id)
+                        }
                     }
                     DeviceDetailSheet(
                         stat = stat,
@@ -371,6 +394,15 @@ fun CalmBudsApp(
                         headset = headset,
                         onFindEarbuds = { showFindEarbuds = true },
                         onDismiss = { showConnectPopup = false }
+                    )
+                }
+
+                if (showNewReminder) {
+                    CalendarReminderSheet(
+                        hasCalendarPermission = calendarState.hasCalendarPermission,
+                        onRequestCalendarPermission = onRequestCalendarPermission,
+                        onSave = onCreateTaskReminder,
+                        onDismiss = { showNewReminder = false }
                     )
                 }
 

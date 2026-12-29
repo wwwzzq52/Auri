@@ -6,6 +6,8 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +28,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,6 +58,8 @@ import com.example.calmbuds.model.StatsSnapshot
 import com.example.calmbuds.model.formatSharePercent
 import com.example.calmbuds.ui.components.AuroraEnergyOrbContainer
 import com.example.calmbuds.ui.components.DeviceArtwork
+import com.example.calmbuds.ui.components.DeviceOrbStyle
+import com.example.calmbuds.ui.components.DeviceOrbStyleStore
 import com.example.calmbuds.ui.components.DurationHeadline
 import com.example.calmbuds.ui.components.GlassCard
 import com.example.calmbuds.ui.components.IosTopCapsuleButton
@@ -79,8 +84,11 @@ fun DevicesTab(
     val cardCount = devices.size + 1 // Extra card for "扫描并配对新耳机"
     var topIndex by remember(cardCount) { mutableIntStateOf(0) }
     var orbSurgeTrigger by remember { mutableIntStateOf(0) }
+    val selectedOrbStyle by DeviceOrbStyleStore.style.collectAsState()
     val safeTop = topIndex.coerceIn(0, (cardCount - 1).coerceAtLeast(0))
     var showPeriodMenu by remember { mutableStateOf(false) }
+    val view = LocalView.current
+    val context = LocalContext.current
 
     Column(
         modifier = Modifier
@@ -138,9 +146,10 @@ fun DevicesTab(
             }
         }
 
-        // Interactive Aurora Energy Plasma Orb Hero (matches user's reference video!)
+        // Theme-adaptive interactive hero orb gallery (4 curated animations)
         AuroraEnergyOrbContainer(
             surgeTrigger = orbSurgeTrigger,
+            style = selectedOrbStyle,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -160,6 +169,46 @@ fun DevicesTab(
                     color = CalmColors.TextSecondary,
                     fontSize = 12.5.sp
                 )
+            }
+        }
+
+        // Sleek 4-pill frosted animation gallery switcher (水波 | 棱镜 | 星轨 | 极光)
+        Row(
+            modifier = Modifier
+                .padding(bottom = 10.dp)
+                .clip(RoundedCornerShape(50))
+                .background(CalmColors.PillBg)
+                .border(0.75.dp, CalmColors.PillBorder, RoundedCornerShape(50))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DeviceOrbStyle.entries.forEach { orbStyle ->
+                val active = orbStyle == selectedOrbStyle
+                Box(
+                    modifier = Modifier
+                        .height(28.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            if (active) CalmColors.PillActive else androidx.compose.ui.graphics.Color.Transparent
+                        )
+                        .clickable {
+                            if (!active) {
+                                DeviceOrbStyleStore.select(context, orbStyle)
+                                performButtonHaptic(view, context, strong = false)
+                            }
+                            orbSurgeTrigger++
+                        }
+                        .padding(horizontal = 13.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = orbStyle.label,
+                        color = if (active) CalmColors.AccentBlue else CalmColors.TextSecondary,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                    )
+                }
             }
         }
 

@@ -16,28 +16,26 @@ android {
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
+        // NOTE: Kept as "com.example.calmbuds" so existing v2.1.1 users can overwrite-upgrade cleanly.
+        // Before submitting to app stores (MI/OPPO/vivo/Huawei/Coolapk), migrate once to a unique
+        // reverse-domain ID (e.g. "app.auri.headset") and lock your permanent release keystore.
         applicationId = "com.example.calmbuds"
         minSdk = 28 // Android 9+ required for DynamicsProcessing API
         targetSdk = 37
-        versionCode = 16
-        versionName = "2.1.1"
-
-        // Phase 3: Uncomment when integrating RNNoise via NDK/CMake
-        // externalNativeBuild {
-        //     cmake {
-        //         cppFlags += "-std=c++17"
-        //     }
-        // }
+        versionCode = 17
+        versionName = "2.2.0"
     }
 
     signingConfigs {
-        create("release") {
-            val ks = rootProject.file("keystore/calmbuds-release.jks")
-            if (ks.exists()) {
+        val ks = rootProject.file("keystore/calmbuds-release.jks")
+        val storePass = System.getenv("CALMBUDS_STORE_PASS")
+        val keyPass = System.getenv("CALMBUDS_KEY_PASS")
+        if (ks.exists() && !storePass.isNullOrBlank() && !keyPass.isNullOrBlank()) {
+            create("release") {
                 storeFile = ks
-                storePassword = System.getenv("CALMBUDS_STORE_PASS") ?: "calmbuds2026"
-                keyAlias = "calmbuds"
-                keyPassword = System.getenv("CALMBUDS_KEY_PASS") ?: "calmbuds2026"
+                storePassword = storePass
+                keyAlias = System.getenv("CALMBUDS_KEY_ALIAS") ?: "calmbuds"
+                keyPassword = keyPass
             }
         }
     }
@@ -46,7 +44,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("release")
+            signingConfigs.findByName("release")?.let { releaseSigning ->
+                signingConfig = releaseSigning
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -62,19 +62,12 @@ android {
     buildFeatures {
         compose = true
     }
-
-    // Phase 3: Uncomment after adding RNNoise sources in src/main/cpp/rnnoise
-    // externalNativeBuild {
-    //     cmake {
-    //         path = file("src/main/cpp/CMakeLists.txt")
-    //         version = "3.22.1"
-    //     }
-    // }
 }
 
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.6")
     implementation("androidx.activity:activity-compose:1.9.2")
 
     implementation(platform("androidx.compose:compose-bom:2024.09.02"))

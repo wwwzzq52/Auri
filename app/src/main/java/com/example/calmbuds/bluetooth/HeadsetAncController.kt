@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 /**
@@ -36,6 +38,7 @@ class HeadsetAncController(context: Context) {
 
     private val _uiState = MutableStateFlow(AncUiState())
     val uiState: StateFlow<AncUiState> = _uiState.asStateFlow()
+    private val switchMutex = Mutex()
 
     private enum class AncProtocol(val displayName: String, val uuid: UUID) {
         APPLE_AAP(
@@ -87,7 +90,7 @@ class HeadsetAncController(context: Context) {
                 protocolName = detected.displayName,
                 currentMode = prevMode,
                 isSwitching = false,
-                statusNote = "已识别 ${detected.displayName} · 支持切换降噪 / 通透 / 关闭"
+                statusNote = "已识别 ${detected.displayName}（实验性）· 支持尝试切换降噪 / 通透 / 关闭"
             )
         }
     }
@@ -98,26 +101,28 @@ class HeadsetAncController(context: Context) {
         val protocol = activeProtocol ?: return
         if (!hasConnectPermission()) return
 
+        val prevMode = _uiState.value.currentMode
         _uiState.update {
             it.copy(
-                currentMode = targetMode,
                 isSwitching = true,
                 statusNote = "正在向耳机发送「${targetMode.label}」指令…"
             )
         }
 
         scope.launch {
-            val ok = sendProtocolCommand(device, protocol, targetMode)
-            _uiState.update {
-                it.copy(
-                    currentMode = targetMode,
-                    isSwitching = false,
-                    statusNote = if (ok) {
-                        "已切换至「${targetMode.label}」（${protocol.displayName}）"
-                    } else {
-                        "耳机通道正忙或被官方 App 占用，请关闭官方耳机 App 后重试"
-                    }
-                )
+            switchMutex.withLock {
+                val ok = sendProtocolCommand(device, protocol, targetMode)
+                _uiState.update {
+                    it.copy(
+                        currentMode = if (ok) targetMode else prevMode,
+                        isSwitching = false,
+                        statusNote = if (ok) {
+                            "已发送「${targetMode.label}」指令（${protocol.displayName}，实验性）"
+                        } else {
+                            "切换失败：通道正忙或被官方 App 占用，已保留原状态"
+                        }
+                    )
+                }
             }
         }
     }

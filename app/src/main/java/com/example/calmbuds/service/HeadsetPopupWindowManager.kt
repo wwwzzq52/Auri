@@ -83,6 +83,7 @@ object HeadsetPopupWindowManager {
     private var lastSessionAddress: String? = null
     private var lastSessionName: String? = null
     private var lastSessionTriggerMs: Long = 0L
+    private var popupGeneration: Long = 0L
 
     private const val PREFS_NAME = "calmbuds_prefs"
     private const val KEY_POPUP_SHOWN_SESSION = "popup_shown_session_key"
@@ -113,6 +114,7 @@ object HeadsetPopupWindowManager {
         context: Context,
         title: String,
         message: String,
+        accentEmoji: String = "🎧",
         onAcknowledge: () -> Unit
     ) {
         val appCtx = context.applicationContext
@@ -155,7 +157,7 @@ object HeadsetPopupWindowManager {
             }
             topRow.addView(
                 TextView(overlayCtx).apply {
-                    text = "🎧 $title"
+                    text = "$accentEmoji $title"
                     setTextColor(Color.parseColor(if (isDark) "#4B91FF" else "#2574EA"))
                     textSize = 15.5f
                     setTypeface(typeface, Typeface.BOLD)
@@ -337,7 +339,8 @@ object HeadsetPopupWindowManager {
         if (context != null) {
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val saved = prefs.getString(KEY_POPUP_SHOWN_SESSION, null)
-            if (address == null || saved == null || address.equals(saved, ignoreCase = true)) {
+            val isSavedMac = saved != null && saved.contains(":")
+            if (address == null || saved == null || !isSavedMac || address.equals(saved, ignoreCase = true)) {
                 prefs.edit()
                     .remove(KEY_POPUP_SHOWN_SESSION)
                     .remove(KEY_POPUP_SHOWN_NAME)
@@ -345,7 +348,8 @@ object HeadsetPopupWindowManager {
             }
         }
         mainHandler.post {
-            if (address == null || lastSessionAddress == null ||
+            val isLastMac = lastSessionAddress != null && lastSessionAddress!!.contains(":")
+            if (address == null || lastSessionAddress == null || !isLastMac ||
                 address.equals(lastSessionAddress, ignoreCase = true)
             ) {
                 lastSessionAddress = null
@@ -428,6 +432,7 @@ object HeadsetPopupWindowManager {
         rightBattery: Int,
         caseBattery: Int
     ) {
+        popupGeneration++
         removeImmediately()
 
         val overlayCtx = createOverlayContext(appCtx)
@@ -1018,12 +1023,17 @@ object HeadsetPopupWindowManager {
         liveUpdateJob?.cancel()
         liveUpdateJob = null
         val view = rootView ?: return
+        val gen = popupGeneration
         view.animate()
             .translationY(view.height.toFloat().coerceAtLeast(320f))
             .alpha(0f)
             .setDuration(240L)
             .setInterpolator(DecelerateInterpolator())
-            .withEndAction { removeImmediately() }
+            .withEndAction {
+                if (gen == popupGeneration) {
+                    removeImmediately()
+                }
+            }
             .start()
     }
 
@@ -1034,6 +1044,7 @@ object HeadsetPopupWindowManager {
         headsetSpinAnimator = null
         releaseVideoPlayerOnly()
         rootView?.let { v ->
+            v.animate().cancel()
             runCatching { windowManager?.removeViewImmediate(v) }
         }
         rootView = null

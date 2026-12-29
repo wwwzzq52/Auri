@@ -1,23 +1,6 @@
 package com.example.calmbuds.model
 
 /**
- * Environmental noise level buckets classified with hysteresis.
- */
-enum class NoiseScene(val label: String) {
-    QUIET("安静"),
-    COMMUTE("通勤"),
-    LOUD("嘈杂")
-}
-
-/**
- * Input microphone source for Phase 3 speech denoising.
- */
-enum class MicSource(val label: String) {
-    PHONE("手机麦克风"),
-    BLUETOOTH_SCO("蓝牙耳机麦克风")
-}
-
-/**
  * Source of the displayed Bluetooth headset battery reading.
  */
 enum class BatterySource(val label: String) {
@@ -71,23 +54,6 @@ data class HeadsetInfo(
 ) {
     val displayLeftBattery: Int? get() = leftBatteryPercent ?: batteryPercent
     val displayRightBattery: Int? get() = rightBatteryPercent ?: batteryPercent
-}
-
-/**
- * Software speech denoiser aggressiveness presets.
- */
-enum class DenoiseStrength(val label: String) {
-    LIGHT("轻度"),
-    STANDARD("标准"),
-    STRONG("强力")
-}
-
-/**
- * A/B playback track selector for instant comparison.
- */
-enum class SpeechTrackMode(val label: String) {
-    ORIGINAL("原声 A"),
-    DENOISED("降噪后 B")
 }
 
 /**
@@ -193,53 +159,4 @@ data class FindEarbudsUiState(
     val addressLabel: String = "暂未获取位置",
     val locationTimeLabel: String = "",
     val statusNote: String = "仅通过蓝牙耳机播放渐进式高频铃声（10 秒内由小到大），不会通过手机外放，防止误触震伤耳朵。"
-)
-
-/**
- * Live state for the in-app speech denoiser & A/B comparison recorder.
- */
-data class SpeechTestUiState(
-    val isRecording: Boolean = false,
-    val isPlaying: Boolean = false,
-    val activeTrack: SpeechTrackMode = SpeechTrackMode.DENOISED,
-    val strength: DenoiseStrength = DenoiseStrength.STANDARD,
-    val micSource: MicSource = MicSource.PHONE,
-    val hasRecording: Boolean = false,
-    val recordedSeconds: Float = 0f,
-    val playbackProgress: Float = 0f,
-    val avgSuppressionDb: Float = 0f,
-    val waveformBars: List<Float> = List(32) { 0.08f },
-    val statusMessage: String = "点击下方「开始录音」，录几秒说话声即可实时对比原声与降噪效果"
-)
-
-/**
- * Optional warm low-pass ambient soundscapes (never bright raw hiss).
- */
-enum class AmbientSoundType(val label: String) {
-    OFF("关闭"),
-    DEEP_BROWN("深海低频"),
-    SOFT_RAIN("柔和雨声"),
-    CABIN("机舱微风")
-}
-
-/**
- * Shared UI state exposed by NoiseAssistService.
- */
-data class NoiseUiState(
-    val isServiceRunning: Boolean = false,
-    val ambientDbFs: Float = -60f,
-    val scene: NoiseScene = NoiseScene.QUIET,
-    val autoVolumeEnabled: Boolean = true,
-    val autoVolumeDeltaSteps: Int = 0,
-    val eqEngineStatus: String = "未启动",
-    val maskingEnabled: Boolean = false,
-    val ambientSoundType: AmbientSoundType = AmbientSoundType.DEEP_BROWN,
-    val autoMasking: Boolean = true,
-    val manualMaskingLevel: Float = 0.25f, // 0f..1f
-    val maxSafeVolumeCap: Float = 0.70f,   // Hard ceiling for generated soundscape & auto volume
-    val appliedMaskingGain: Float = 0f,
-    val adaptiveEqEnabled: Boolean = true,
-    val speechMicSource: MicSource = MicSource.PHONE,
-    val isSpeechTestRecording: Boolean = false,
-    val statusMessage: String = "未启动"
 )

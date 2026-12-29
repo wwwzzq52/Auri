@@ -288,7 +288,7 @@ class WeatherRepository private constructor(context: Context) {
                 connectTimeout = 6000
                 readTimeout = 6000
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "Auri/1.4")
+                setRequestProperty("User-Agent", "Auri/2.2")
             }
             try {
                 if (conn.responseCode in 200..299) {

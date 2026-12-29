@@ -2,6 +2,7 @@ package com.example.calmbuds.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -17,9 +18,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,33 +52,47 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.calmbuds.model.CalendarEventItem
+import com.example.calmbuds.model.CalendarScheduleUiState
 import com.example.calmbuds.model.DailyVolumePoint
 import com.example.calmbuds.model.DeviceUsageStat
 import com.example.calmbuds.model.StatsPeriod
 import com.example.calmbuds.model.StatsSnapshot
+import com.example.calmbuds.model.UserTaskReminder
 import com.example.calmbuds.model.formatSharePercent
 import com.example.calmbuds.ui.components.CalendarIcon
 import com.example.calmbuds.ui.components.CardBadgeHeader
 import com.example.calmbuds.ui.components.ClockIcon
 import com.example.calmbuds.ui.components.DeviceArtwork
 import com.example.calmbuds.ui.components.DurationHeadline
+import com.example.calmbuds.ui.components.GlassButton
+import com.example.calmbuds.ui.components.GlassButtonTone
 import com.example.calmbuds.ui.components.GlassCard
-import com.example.calmbuds.ui.components.GlassCircleButton
 import com.example.calmbuds.ui.components.HeadphoneMiniIcon
 import com.example.calmbuds.ui.components.IosInsetDivider
 import com.example.calmbuds.ui.components.IosSquircleBadge
+import com.example.calmbuds.ui.components.IosTopCapsuleButton
 import com.example.calmbuds.ui.components.PeriodSegmentedControl
-import com.example.calmbuds.ui.components.SettingsGearIcon
 import com.example.calmbuds.ui.components.SunIcon
 import com.example.calmbuds.ui.components.WaveformIcon
 import com.example.calmbuds.ui.theme.CalmColors
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 @Composable
 fun StatsTab(
     stats: StatsSnapshot,
+    calendarState: CalendarScheduleUiState,
     onSelectPeriod: (StatsPeriod) -> Unit,
-    onOpenSettings: () -> Unit,
+    onRequestCalendarPermission: () -> Unit,
+    onRefreshCalendar: () -> Unit,
+    onOpenNewReminder: () -> Unit,
+    onToggleTaskCompleted: (Long, Boolean) -> Unit,
+    onDeleteTaskReminder: (Long) -> Unit,
+    onRemindSystemEvent: (CalendarEventItem) -> Unit,
     onDeviceClick: (DeviceUsageStat) -> Unit
 ) {
     val records = stats.personalRecords
@@ -92,7 +109,7 @@ fun StatsTab(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Apple iOS Large Title header + floating glass gear circle button
+        // Apple iOS Large Title header + clean "+ 新建提醒" capsule (Settings button removed)
         item {
             Row(
                 modifier = Modifier
@@ -108,10 +125,24 @@ fun StatsTab(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.8).sp
                 )
-                GlassCircleButton(onClick = onOpenSettings, size = 40.dp) {
-                    SettingsGearIcon(tint = CalmColors.palette.circleBtnIcon, size = 19.dp)
-                }
+                IosTopCapsuleButton(
+                    text = "+ 新建提醒",
+                    onClick = onOpenNewReminder
+                )
             }
+        }
+
+        // System Calendar Schedule & Task Reminders card
+        item {
+            CalendarScheduleCard(
+                calendarState = calendarState,
+                onRequestCalendarPermission = onRequestCalendarPermission,
+                onRefreshCalendar = onRefreshCalendar,
+                onOpenNewReminder = onOpenNewReminder,
+                onToggleTaskCompleted = onToggleTaskCompleted,
+                onDeleteTaskReminder = onDeleteTaskReminder,
+                onRemindSystemEvent = onRemindSystemEvent
+            )
         }
 
         // Weekly Wearing Duration Smooth Bezier Line Chart (exact match to user's reference image!)
@@ -1023,5 +1054,274 @@ private fun WeeklyWearDurationLineCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CalendarScheduleCard(
+    calendarState: CalendarScheduleUiState,
+    onRequestCalendarPermission: () -> Unit,
+    onRefreshCalendar: () -> Unit,
+    onOpenNewReminder: () -> Unit,
+    onToggleTaskCompleted: (Long, Boolean) -> Unit,
+    onDeleteTaskReminder: (Long) -> Unit,
+    onRemindSystemEvent: (CalendarEventItem) -> Unit
+) {
+    val zone = remember { ZoneId.systemDefault() }
+    val today = remember { LocalDate.now(zone) }
+    val todayLabel = remember(today) {
+        val dow = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")[(today.dayOfWeek.value - 1).coerceIn(0, 6)]
+        "${today.monthValue}月${today.dayOfMonth}日 $dow"
+    }
+    val timeFmt = remember { DateTimeFormatter.ofPattern("HH:mm") }
+    val dayFmt = remember { DateTimeFormatter.ofPattern("M/d HH:mm") }
+
+    fun formatScheduleTime(epochMs: Long, allDay: Boolean = false): String {
+        val zdt = Instant.ofEpochMilli(epochMs).atZone(zone)
+        val d = zdt.toLocalDate()
+        return when {
+            allDay && d == today -> "今天 全天"
+            allDay && d == today.plusDays(1) -> "明天 全天"
+            allDay -> "${d.monthValue}/${d.dayOfMonth} 全天"
+            d == today -> "今天 ${zdt.format(timeFmt)}"
+            d == today.plusDays(1) -> "明天 ${zdt.format(timeFmt)}"
+            else -> zdt.format(dayFmt)
+        }
+    }
+
+    val activeReminders = calendarState.taskReminders.filter { !it.isCompleted }.take(5)
+    val completedReminders = calendarState.taskReminders.filter { it.isCompleted }.take(2)
+    val armedEventIds = remember(calendarState.taskReminders) {
+        calendarState.taskReminders.filter { !it.isCompleted }.mapNotNull { it.syncedCalendarEventId }.toSet()
+    }
+    val upcomingEvents = calendarState.upcomingEvents.take(4)
+
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            CardBadgeHeader(
+                title = "日程与提醒 · $todayLabel",
+                icon = { CalendarIcon(CalmColors.AccentBlue) },
+                trailing = {
+                    if (calendarState.hasCalendarPermission) {
+                        Text(
+                            text = if (calendarState.isLoading) "同步中…" else "刷新",
+                            color = CalmColors.AccentBlue,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onRefreshCalendar)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            )
+
+            // Calendar permission prompt banner (still lets user add local reminders!)
+            if (!calendarState.hasCalendarPermission) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CalmColors.AccentSoft)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "接入手机系统日历，自动查看未来 7 天日程并同步提醒。",
+                        color = CalmColors.TextPrimary,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    GlassButton(
+                        text = "授权日历",
+                        onClick = onRequestCalendarPermission,
+                        tone = GlassButtonTone.ACCENT,
+                        compact = true
+                    )
+                }
+            }
+
+            // Upcoming System Calendar Events
+            if (upcomingEvents.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "系统日历日程",
+                        color = CalmColors.TextSecondary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    upcomingEvents.forEach { ev ->
+                        val now = System.currentTimeMillis()
+                        val ongoing = !ev.allDay && now in ev.startMs..ev.endMs
+                        val alreadyArmed = ev.id in armedEventIds
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.5.dp)
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color(ev.colorArgb))
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = ev.title,
+                                    color = CalmColors.TextPrimary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val meta = buildString {
+                                    append(if (ongoing) "进行中" else formatScheduleTime(ev.startMs, ev.allDay))
+                                    ev.location?.let { append(" · $it") }
+                                }
+                                Text(
+                                    text = meta,
+                                    color = if (ongoing) CalmColors.SafeGreen else CalmColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = if (alreadyArmed) "已设提醒" else "提醒我",
+                                color = if (alreadyArmed) CalmColors.SafeGreen else CalmColors.AccentBlue,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        if (alreadyArmed) CalmColors.SafeGreen.copy(alpha = 0.14f)
+                                        else CalmColors.AccentSoft
+                                    )
+                                    .clickable(enabled = !alreadyArmed) { onRemindSystemEvent(ev) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Active & recently completed user reminders
+            if (activeReminders.isNotEmpty() || completedReminders.isNotEmpty()) {
+                if (upcomingEvents.isNotEmpty()) {
+                    IosInsetDivider(indentStart = 0.dp)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "我的待办提醒",
+                        color = CalmColors.TextSecondary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    (activeReminders + completedReminders).forEach { rem ->
+                        TaskReminderRow(
+                            reminder = rem,
+                            timeLabel = formatScheduleTime(rem.eventTimeMs),
+                            onToggle = { onToggleTaskCompleted(rem.id, !rem.isCompleted) },
+                            onDelete = { onDeleteTaskReminder(rem.id) }
+                        )
+                    }
+                }
+            } else if (upcomingEvents.isEmpty() && calendarState.hasCalendarPermission) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "近期暂无日程，随时点右侧添加待办提醒。",
+                        color = CalmColors.TextMuted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "+ 添加",
+                        color = CalmColors.AccentBlue,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onOpenNewReminder)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskReminderRow(
+    reminder: UserTaskReminder,
+    timeLabel: String,
+    onToggle: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clip(CircleShape)
+                .background(if (reminder.isCompleted) CalmColors.SafeGreen else Color.Transparent)
+                .border(
+                    width = 1.6.dp,
+                    color = if (reminder.isCompleted) CalmColors.SafeGreen else CalmColors.AccentBlue,
+                    shape = CircleShape
+                )
+                .clickable(onClick = onToggle),
+            contentAlignment = Alignment.Center
+        ) {
+            if (reminder.isCompleted) {
+                Text("✓", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = reminder.title,
+                color = if (reminder.isCompleted) CalmColors.TextMuted else CalmColors.TextPrimary,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val sub = buildString {
+                append(timeLabel)
+                if (reminder.remindBeforeMinutes > 0) append(" · 提前${reminder.remindBeforeMinutes}分")
+                if (reminder.syncedCalendarEventId != null) append(" · 已同步日历")
+            }
+            Text(
+                text = sub,
+                color = CalmColors.TextSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Text(
+            text = "删除",
+            color = CalmColors.TextMuted,
+            fontSize = 11.5.sp,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onDelete)
+                .padding(horizontal = 6.dp, vertical = 4.dp)
+        )
     }
 }

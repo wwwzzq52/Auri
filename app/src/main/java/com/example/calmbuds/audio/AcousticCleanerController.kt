@@ -59,6 +59,8 @@ class AcousticCleanerController(context: Context) {
 
     @Volatile
     private var running = false
+    @Volatile
+    private var sessionToken: Long = 0L
     private var cleanJob: Job? = null
     private var savedMusicVolume: Int? = null
 
@@ -118,10 +120,11 @@ class AcousticCleanerController(context: Context) {
         val mode = _uiState.value.mode
         val durationSec = mode.durationSec.toDouble()
         val monoOn = isSystemMonoEnabled()
+        val myToken = ++sessionToken
         running = true
         isCleaningGlobally = true
         // Pause global session-0 EQ while single-ear cleaning runs so zero stereo crossfeed occurs!
-        EqualizerManager.getInstance(appContext).setTemporarilyBypassed(true)
+        EqualizerManager.getInstance(appContext).setTemporarilyBypassed(BYPASS_REASON, true)
 
         val am = audioManager
         val maxVol = am?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
@@ -148,7 +151,9 @@ class AcousticCleanerController(context: Context) {
             val routedOk = runCatching { track.setPreferredDevice(btSink) }.getOrDefault(false)
             if (!routedOk) {
                 runCatching { track.release() }
-                finishCleanup("无法锁定蓝牙耳机音频通道，已取消清理。")
+                if (myToken == sessionToken) {
+                    finishCleanup("无法锁定蓝牙耳机音频通道，已取消清理。")
+                }
                 return@launch
             }
 
@@ -162,7 +167,7 @@ class AcousticCleanerController(context: Context) {
 
             track.play()
             try {
-                while (isActive && running) {
+                while (isActive && running && myToken == sessionToken) {
                     val tSecNow = totalFrame.toDouble() / sr
                     if (tSecNow >= durationSec) {
                         completedNormally = true
@@ -230,23 +235,26 @@ class AcousticCleanerController(context: Context) {
             } finally {
                 runCatching { track.stop() }
                 track.release()
-                val msg = if (completedNormally) {
-                    "${mode.label}已完成并恢复原音量！如有需要可轻甩耳机后再次运行。"
-                } else {
-                    "已停止声波清理并恢复原音量。"
+                if (myToken == sessionToken) {
+                    val msg = if (completedNormally) {
+                        "${mode.label}已完成并恢复原音量！如有需要可轻甩耳机后再次运行。"
+                    } else {
+                        "已停止声波清理并恢复原音量。"
+                    }
+                    finishCleanup(msg)
                 }
-                finishCleanup(msg)
             }
         }
     }
 
     fun stop() {
+        sessionToken++
         running = false
         isCleaningGlobally = false
         cleanJob?.cancel()
         cleanJob = null
         restoreSavedVolume()
-        EqualizerManager.getInstance(appContext).setTemporarilyBypassed(false)
+        EqualizerManager.getInstance(appContext).setTemporarilyBypassed(BYPASS_REASON, false)
         SafeVolumeGuard.getInstance(appContext).refreshStateOnly()
         _uiState.update {
             it.copy(
@@ -262,7 +270,7 @@ class AcousticCleanerController(context: Context) {
         running = false
         isCleaningGlobally = false
         restoreSavedVolume()
-        EqualizerManager.getInstance(appContext).setTemporarilyBypassed(false)
+        EqualizerManager.getInstance(appContext).setTemporarilyBypassed(BYPASS_REASON, false)
         SafeVolumeGuard.getInstance(appContext).refreshStateOnly()
         _uiState.update {
             it.copy(
@@ -293,6 +301,8 @@ class AcousticCleanerController(context: Context) {
     }
 
     companion object {
+        private const val BYPASS_REASON = "ACOUSTIC_CLEANER"
+
         @Volatile
         var isCleaningGlobally: Boolean = false
             private set

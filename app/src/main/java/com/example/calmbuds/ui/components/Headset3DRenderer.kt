@@ -72,6 +72,9 @@ class Headset3DRenderer(
     private val keyLight = normalize(Vec3(-0.46f, -0.68f, -0.57f))
     private val rimLight = normalize(Vec3(0.66f, -0.25f, 0.70f))
     private val viewDir = Vec3(0f, 0f, -1f)
+    private val halfVec = normalize(Vec3(keyLight.x + viewDir.x, keyLight.y + viewDir.y, keyLight.z + viewDir.z))
+    private var lastShadowW = -1f
+    private var lastShadowH = -1f
 
     fun draw(
         canvas: Canvas,
@@ -86,21 +89,25 @@ class Headset3DRenderer(
         val cy = height * 0.48f + bobOffsetPx
         val scale = minOf(width, height) * 0.37f
 
-        // 1. Soft 3D perspective studio pedestal shadow & subtle orbit ring
+        // 1. Soft 3D perspective studio pedestal shadow & subtle orbit ring (shader cached per size)
         val shadowCy = height * 0.86f
         val shadowRx = minOf(width, height) * 0.31f
         val shadowRy = shadowRx * 0.24f
-        shadowPaint.shader = RadialGradient(
-            cx,
-            shadowCy,
-            shadowRx.coerceAtLeast(1f),
-            intArrayOf(
-                Color.argb(if (darkSurface) 130 else 66, 0, 12, 30),
-                Color.argb(0, 0, 12, 30)
-            ),
-            floatArrayOf(0f, 1f),
-            Shader.TileMode.CLAMP
-        )
+        if (lastShadowW != width || lastShadowH != height || shadowPaint.shader == null) {
+            lastShadowW = width
+            lastShadowH = height
+            shadowPaint.shader = RadialGradient(
+                cx,
+                shadowCy,
+                shadowRx.coerceAtLeast(1f),
+                intArrayOf(
+                    Color.argb(if (darkSurface) 130 else 66, 0, 12, 30),
+                    Color.argb(0, 0, 12, 30)
+                ),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
         canvas.save()
         canvas.scale(1f, shadowRy / shadowRx.coerceAtLeast(1f), cx, shadowCy)
         canvas.drawCircle(cx, shadowCy, shadowRx, shadowPaint)
@@ -111,7 +118,7 @@ class Headset3DRenderer(
         orbitRect.set(cx - shadowRx * 1.08f, shadowCy - shadowRy * 1.08f, cx + shadowRx * 1.08f, shadowCy + shadowRy * 1.08f)
         canvas.drawOval(orbitRect, orbitPaint)
 
-        // 2. Transform, cull, light & depth-sort all 3D mesh triangles
+        // 2. Transform, cull, light & depth-sort all 3D mesh triangles (allocation-free hot loop)
         val yawRad = Math.toRadians(yawDeg.toDouble()).toFloat()
         val pitchRad = Math.toRadians(pitchDeg.toDouble()).toFloat()
         val cyaw = cos(yawRad)
@@ -120,30 +127,35 @@ class Headset3DRenderer(
         val spitch = sin(pitchRad)
         val camDist = 4.2f
 
-        fun transform(v: Vec3): Vec3 {
-            // Rotate around Y (full 360 turntable), then tilt around X (3D camera elevation)
-            val x1 = v.x * cyaw + v.z * syaw
-            val z1 = -v.x * syaw + v.z * cyaw
-            val y2 = v.y * cpitch - z1 * spitch
-            val z2 = v.y * spitch + z1 * cpitch
-            return Vec3(x1, y2, z2)
-        }
-
         visibleList.clear()
         var poolIdx = 0
 
         for (tri in triangles) {
-            val ta = transform(tri.a)
-            val tb = transform(tri.b)
-            val tc = transform(tri.c)
+            val ax = tri.a.x; val ay = tri.a.y; val az = tri.a.z
+            val a1x = ax * cyaw + az * syaw
+            val a1z = -ax * syaw + az * cyaw
+            val tay = ay * cpitch - a1z * spitch
+            val taz = ay * spitch + a1z * cpitch
+
+            val bx = tri.b.x; val by = tri.b.y; val bz = tri.b.z
+            val b1x = bx * cyaw + bz * syaw
+            val b1z = -bx * syaw + bz * cyaw
+            val tby = by * cpitch - b1z * spitch
+            val tbz = by * spitch + b1z * cpitch
+
+            val cx3 = tri.c.x; val cy3 = tri.c.y; val cz3 = tri.c.z
+            val c1x = cx3 * cyaw + cz3 * syaw
+            val c1z = -cx3 * syaw + cz3 * cyaw
+            val tcy = cy3 * cpitch - c1z * spitch
+            val tcz = cy3 * spitch + c1z * cpitch
 
             // Face normal via cross product
-            val ux = tb.x - ta.x
-            val uy = tb.y - ta.y
-            val uz = tb.z - ta.z
-            val vx = tc.x - ta.x
-            val vy = tc.y - ta.y
-            val vz = tc.z - ta.z
+            val ux = b1x - a1x
+            val uy = tby - tay
+            val uz = tbz - taz
+            val vx = c1x - a1x
+            val vy = tcy - tay
+            val vz = tcz - taz
             var nx = uy * vz - uz * vy
             var ny = uz * vx - ux * vz
             var nz = ux * vy - uy * vx
@@ -154,9 +166,9 @@ class Headset3DRenderer(
             nz /= nLen
 
             // Camera looks from (0, 0, -camDist) toward +Z, so front-facing normals have nz < 0
-            val centX = (ta.x + tb.x + tc.x) / 3f
-            val centY = (ta.y + tb.y + tc.y) / 3f
-            val centZ = (ta.z + tb.z + tc.z) / 3f
+            val centX = (a1x + b1x + c1x) / 3f
+            val centY = (tay + tby + tcy) / 3f
+            val centZ = (taz + tbz + tcz) / 3f
             val toCamX = -centX
             val toCamY = -centY
             val toCamZ = -camDist - centZ
@@ -168,10 +180,9 @@ class Headset3DRenderer(
                 nz = -nz
             }
 
-            // Blinn-Phong studio lighting (ambient hemisphere + key diffuse + key specular + cool rim)
+            // Blinn-Phong studio lighting (precomputed halfVec)
             val keyDot = max(0f, nx * keyLight.x + ny * keyLight.y + nz * keyLight.z)
             val rimDot = max(0f, nx * rimLight.x + ny * rimLight.y + nz * rimLight.z)
-            val halfVec = normalize(Vec3(keyLight.x + viewDir.x, keyLight.y + viewDir.y, keyLight.z + viewDir.z))
             val specDot = max(0f, nx * halfVec.x + ny * halfVec.y + nz * halfVec.z)
             val spec = specDot.pow(tri.shininess) * tri.specularStrength
 
@@ -185,17 +196,17 @@ class Headset3DRenderer(
             val b = (tri.baseB * diffuse + specWhite + rimBlueBoost).toInt().coerceIn(0, 255)
 
             // Perspective projection
-            val fA = camDist / (camDist + ta.z).coerceAtLeast(0.8f)
-            val fB = camDist / (camDist + tb.z).coerceAtLeast(0.8f)
-            val fC = camDist / (camDist + tc.z).coerceAtLeast(0.8f)
+            val fA = camDist / (camDist + taz).coerceAtLeast(0.8f)
+            val fB = camDist / (camDist + tbz).coerceAtLeast(0.8f)
+            val fC = camDist / (camDist + tcz).coerceAtLeast(0.8f)
 
             val slot = projectedPool[poolIdx++]
-            slot.x1 = cx + ta.x * scale * fA
-            slot.y1 = cy + ta.y * scale * fA
-            slot.x2 = cx + tb.x * scale * fB
-            slot.y2 = cy + tb.y * scale * fB
-            slot.x3 = cx + tc.x * scale * fC
-            slot.y3 = cy + tc.y * scale * fC
+            slot.x1 = cx + a1x * scale * fA
+            slot.y1 = cy + tay * scale * fA
+            slot.x2 = cx + b1x * scale * fB
+            slot.y2 = cy + tby * scale * fB
+            slot.x3 = cx + c1x * scale * fC
+            slot.y3 = cy + tcy * scale * fC
             slot.depth = centZ
             slot.color = Color.rgb(r, g, b)
             visibleList.add(slot)

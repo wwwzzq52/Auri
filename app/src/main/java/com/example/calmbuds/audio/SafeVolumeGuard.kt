@@ -56,6 +56,8 @@ class SafeVolumeGuard private constructor(context: Context) {
     private var receiverRegistered = false
     private var observerRegistered = false
     private var audioCallbackRegistered = false
+    @Volatile
+    private var audioCallbackReadyAtMs: Long = 0L
 
     @Volatile
     private var lastSelfClampMs: Long = 0L
@@ -109,7 +111,7 @@ class SafeVolumeGuard private constructor(context: Context) {
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
             val hasBtSink = addedDevices.any { it.isSink && it.isBluetoothOutputType() }
-            if (hasBtSink) {
+            if (hasBtSink && System.currentTimeMillis() >= audioCallbackReadyAtMs) {
                 enforceOnConnect("AUDIO_DEVICE_ADDED")
             } else {
                 refreshStateOnly()
@@ -158,6 +160,7 @@ class SafeVolumeGuard private constructor(context: Context) {
 
         if (!audioCallbackRegistered) {
             runCatching {
+                audioCallbackReadyAtMs = System.currentTimeMillis() + 1400L
                 audioManager?.registerAudioDeviceCallback(audioDeviceCallback, mainHandler)
                 audioCallbackRegistered = true
             }

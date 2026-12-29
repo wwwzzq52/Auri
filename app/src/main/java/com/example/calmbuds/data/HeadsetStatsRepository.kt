@@ -57,6 +57,11 @@ class HeadsetStatsRepository private constructor(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dbLock = Any()
 
+    @Volatile
+    private var isUiForeground: Boolean = true
+    @Volatile
+    private var lastFullRecomputeMs: Long = 0L
+
     private val _statsPeriod = MutableStateFlow(StatsPeriod.ALL)
     val statsPeriod: StateFlow<StatsPeriod> = _statsPeriod.asStateFlow()
 
@@ -97,6 +102,14 @@ class HeadsetStatsRepository private constructor(context: Context) {
         if (_devicesPeriod.value == period) return
         _devicesPeriod.value = period
         refreshAsync()
+    }
+
+    fun setUiForeground(foreground: Boolean) {
+        val wasBg = !isUiForeground
+        isUiForeground = foreground
+        if (foreground && wasBg) {
+            refreshAsync()
+        }
     }
 
     fun refreshAsync() {
@@ -200,7 +213,9 @@ class HeadsetStatsRepository private constructor(context: Context) {
                     db.update(TABLE_SESSIONS, cv, "$COL_SES_ID = ?", arrayOf(active.id.toString()))
                 }
 
-                recomputeLocked()
+                if (isUiForeground || (nowMs - lastFullRecomputeMs) >= BACKGROUND_RECOMPUTE_INTERVAL_MS) {
+                    recomputeLocked()
+                }
             }
         }
     }
@@ -511,6 +526,7 @@ class HeadsetStatsRepository private constructor(context: Context) {
     )
 
     private fun recomputeLocked() {
+        lastFullRecomputeMs = System.currentTimeMillis()
         val devices = readAllDevicesLocked()
         val sessions = readAllSessionsLocked()
         val sortModeName = prefs.getString(KEY_SORT_MODE, DeviceSortMode.BY_DURATION.name)
@@ -524,8 +540,10 @@ class HeadsetStatsRepository private constructor(context: Context) {
             .coerceIn(SafeVolumeGuard.MIN_CAP_PERCENT, SafeVolumeGuard.MAX_CAP_PERCENT)
         val connectPopupEnabled = prefs.getBoolean(KEY_CONNECT_POPUP_ENABLED, true)
 
-        _statsSnapshot.value = buildSnapshot(
-            period = _statsPeriod.value,
+        val statsPeriod = _statsPeriod.value
+        val devicesPeriod = _devicesPeriod.value
+        val statsSnap = buildSnapshot(
+            period = statsPeriod,
             devices = devices,
             allSessions = sessions,
             sortMode = sortMode,
@@ -536,18 +554,23 @@ class HeadsetStatsRepository private constructor(context: Context) {
             connectSafePercent = connectSafePercent,
             connectPopupEnabled = connectPopupEnabled
         )
-        _devicesSnapshot.value = buildSnapshot(
-            period = _devicesPeriod.value,
-            devices = devices,
-            allSessions = sessions,
-            sortMode = sortMode,
-            demoEnabled = demoEnabled,
-            onlyPlaying = onlyPlaying,
-            safeDb = safeDb,
-            connectSafeEnabled = connectSafeEnabled,
-            connectSafePercent = connectSafePercent,
-            connectPopupEnabled = connectPopupEnabled
-        )
+        _statsSnapshot.value = statsSnap
+        _devicesSnapshot.value = if (devicesPeriod == statsPeriod) {
+            statsSnap
+        } else {
+            buildSnapshot(
+                period = devicesPeriod,
+                devices = devices,
+                allSessions = sessions,
+                sortMode = sortMode,
+                demoEnabled = demoEnabled,
+                onlyPlaying = onlyPlaying,
+                safeDb = safeDb,
+                connectSafeEnabled = connectSafeEnabled,
+                connectSafePercent = connectSafePercent,
+                connectPopupEnabled = connectPopupEnabled
+            )
+        }
     }
 
     private fun buildSnapshot(
@@ -750,25 +773,52 @@ class HeadsetStatsRepository private constructor(context: Context) {
                 )
             }
 
-        // Today breakdown
-        val todaySessions = allSessions.filter {
+        // Today breakdown: accurately split cross-hour sessions across every overlapped hour bucket
+        val dayStartMs = today.atStartOfDay(zone).toInstant().toEpochMilli()
+        val dayEndMs = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val todaySessions = allSessions.filter { it.endMs > dayStartMs && it.startMs < dayEndMs }
+        val todayStartedSessions = todaySessions.filter {
             Instant.ofEpochMilli(it.startMs).atZone(zone).toLocalDate() == today
         }
-        val todaySec = todaySessions.sumOf { it.durationSec }
+        val todaySec = todayStartedSessions.sumOf { it.durationSec }
         val todayDb = if (todaySec > 0) {
-            (todaySessions.sumOf { it.avgVolumeDb.toDouble() * it.durationSec } / todaySec).toFloat()
+            (todayStartedSessions.sumOf { it.avgVolumeDb.toDouble() * it.durationSec } / todaySec).toFloat()
         } else {
             0f
         }
         val hourlySeconds = LongArray(24)
         var activeStart: Long? = null
         todaySessions.forEach { s ->
-            val hour = Instant.ofEpochMilli(s.startMs).atZone(zone).hour
-            hourlySeconds[hour] += s.durationSec
             if (s.isActive) activeStart = s.startMs
+            var cursor = maxOf(s.startMs, dayStartMs)
+            val endClamped = minOf(s.endMs, dayEndMs)
+            if (endClamped <= cursor && s.durationSec > 0L) {
+                val h = Instant.ofEpochMilli(cursor).atZone(zone).hour.coerceIn(0, 23)
+                hourlySeconds[h] = (hourlySeconds[h] + s.durationSec).coerceAtMost(3600L)
+            } else {
+                while (cursor < endClamped) {
+                    val zoned = Instant.ofEpochMilli(cursor).atZone(zone)
+                    val hour = zoned.hour.coerceIn(0, 23)
+                    val nextHourMs = zoned.toLocalDate()
+                        .atTime(hour, 0)
+                        .plusHours(1)
+                        .atZone(zone)
+                        .toInstant()
+                        .toEpochMilli()
+                    val sliceEnd = minOf(endClamped, nextHourMs)
+                    val sliceSec = ((sliceEnd - cursor) / 1000L).coerceAtLeast(0L)
+                    hourlySeconds[hour] = (hourlySeconds[hour] + sliceSec).coerceAtMost(3600L)
+                    if (sliceEnd <= cursor) break
+                    cursor = sliceEnd
+                }
+            }
         }
         val hourlyMinutes = hourlySeconds.map { sec ->
-            if (sec in 1L..59L) 1 else (sec / 60L).toInt()
+            when {
+                sec <= 0L -> 0
+                sec < 60L -> 1
+                else -> (sec / 60L).toInt().coerceAtMost(60)
+            }
         }
 
         // Current calendar week (Monday -> Sunday) daily totals for the Weekly Line Chart
@@ -955,6 +1005,7 @@ class HeadsetStatsRepository private constructor(context: Context) {
         private const val KEY_CONNECT_POPUP_ENABLED = "connect_popup_enabled"
         private const val KEY_DEMO_ENABLED = "demo_enabled"
         private const val SESSION_GAP_SPLIT_MS = 120_000L
+        private const val BACKGROUND_RECOMPUTE_INTERVAL_MS = 60_000L
 
         @Volatile
         private var instance: HeadsetStatsRepository? = null

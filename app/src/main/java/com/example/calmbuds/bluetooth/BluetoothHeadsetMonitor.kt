@@ -78,10 +78,26 @@ class BluetoothHeadsetMonitor(context: Context) {
     private val bleAdvBatteryCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val parsed = BluetoothBatteryAdvParser.parse(result.scanRecord) ?: return
-            // Only apply if close enough (strong RSSI) or matching device address
-            val curAddr = _headsetInfo.value.deviceAddress
+            val cur = _headsetInfo.value
+            if (!cur.isConnected) return
+            val curAddr = cur.deviceAddress
             val addrMatch = curAddr != null && result.device?.address?.equals(curAddr, ignoreCase = true) == true
-            if (addrMatch || result.rssi >= -72) {
+            val lowerName = cur.deviceName.orEmpty().lowercase()
+            val isAppleDevice = lowerName.contains("airpods") ||
+                lowerName.contains("beats") ||
+                lowerName.contains("powerbeats") ||
+                lowerName.contains("solo") ||
+                lowerName.contains("studio buds")
+            val isAppleAdv = parsed.protocolLabel.contains("Apple", ignoreCase = true)
+            val withinConnectWindow = (System.currentTimeMillis() - lastConnectedAtMs) in 0L..20_000L
+
+            // Prevent passerby AirPods/Fast Pair beacons from spoofing the user's connected headset
+            val trusted = when {
+                addrMatch -> true
+                isAppleAdv -> isAppleDevice && result.rssi >= -62
+                else -> withinConnectWindow && result.rssi >= -55
+            }
+            if (trusted) {
                 updateSplitBattery(
                     left = parsed.leftPercent,
                     right = parsed.rightPercent,
@@ -102,10 +118,14 @@ class BluetoothHeadsetMonitor(context: Context) {
     private var activeGatt: BluetoothGatt? = null
     private var activeGattAddress: String? = null
     private var lastDevice: BluetoothDevice? = null
+    @Volatile
+    private var lastConnectedAtMs: Long = 0L
 
-    // Multi-characteristic GATT Battery Service (0x180F / 0x2A19) sequential queue
+    // Thread-safe multi-characteristic GATT Battery Service (0x180F / 0x2A19) sequential queue
+    private val gattLock = Any()
     private var batteryChars: List<BluetoothGattCharacteristic> = emptyList()
     private val pendingBatteryReadIndices = ArrayDeque<Int>()
+    private val pendingNotifyIndices = ArrayDeque<Int>()
     private val gattBatteryValues = mutableMapOf<Int, Int>()
 
     private val profileListener = object : BluetoothProfile.ServiceListener {
@@ -274,9 +294,6 @@ class BluetoothHeadsetMonitor(context: Context) {
                         }
                     }
                 }
-                BluetoothHeadset.ACTION_VENDOR_SPECIFIC_HEADSET_EVENT -> {
-                    handleVendorSpecificBatteryEvent(intent)
-                }
             }
         }
     }
@@ -310,11 +327,14 @@ class BluetoothHeadsetMonitor(context: Context) {
             }
             if (found.isEmpty()) return
 
-            batteryChars = found
-            pendingBatteryReadIndices.clear()
-            gattBatteryValues.clear()
-            for (i in found.indices) {
-                pendingBatteryReadIndices.addLast(i)
+            synchronized(gattLock) {
+                batteryChars = found
+                pendingBatteryReadIndices.clear()
+                pendingNotifyIndices.clear()
+                gattBatteryValues.clear()
+                for (i in found.indices) {
+                    pendingBatteryReadIndices.addLast(i)
+                }
             }
             readNextQueuedBatteryChar(gatt)
         }
@@ -327,7 +347,9 @@ class BluetoothHeadsetMonitor(context: Context) {
             status: Int
         ) {
             if (status == BluetoothGatt.GATT_SUCCESS && characteristic.uuid == BATTERY_LEVEL_CHAR_UUID) {
-                val idx = batteryChars.indexOfFirst { it === characteristic }.takeIf { it >= 0 } ?: 0
+                val idx = synchronized(gattLock) {
+                    batteryChars.indexOfFirst { it === characteristic }.takeIf { it >= 0 } ?: 0
+                }
                 parseBatteryBytes(value)?.let { level ->
                     handleGattBatteryValue(idx, level)
                 }
@@ -345,7 +367,9 @@ class BluetoothHeadsetMonitor(context: Context) {
         ) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                 if (status == BluetoothGatt.GATT_SUCCESS && characteristic.uuid == BATTERY_LEVEL_CHAR_UUID) {
-                    val idx = batteryChars.indexOfFirst { it === characteristic }.takeIf { it >= 0 } ?: 0
+                    val idx = synchronized(gattLock) {
+                        batteryChars.indexOfFirst { it === characteristic }.takeIf { it >= 0 } ?: 0
+                    }
                     val level = characteristic.getIntValue(BluetoothGattCharacteristic.FORMAT_UINT8, 0)
                     if (level != null && level in 0..100) {
                         handleGattBatteryValue(idx, level)
@@ -362,7 +386,9 @@ class BluetoothHeadsetMonitor(context: Context) {
             value: ByteArray
         ) {
             if (characteristic.uuid == BATTERY_LEVEL_CHAR_UUID) {
-                val idx = batteryChars.indexOfFirst { it === characteristic }.takeIf { it >= 0 } ?: 0
+                val idx = synchronized(gattLock) {
+                    batteryChars.indexOfFirst { it === characteristic }.takeIf { it >= 0 } ?: 0
+                }
                 parseBatteryBytes(value)?.let { level ->
                     handleGattBatteryValue(idx, level)
                 }
@@ -379,11 +405,23 @@ class BluetoothHeadsetMonitor(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU &&
                 characteristic.uuid == BATTERY_LEVEL_CHAR_UUID
             ) {
-                val idx = batteryChars.indexOfFirst { it === characteristic }.takeIf { it >= 0 } ?: 0
+                val idx = synchronized(gattLock) {
+                    batteryChars.indexOfFirst { it === characteristic }.takeIf { it >= 0 } ?: 0
+                }
                 val level = characteristic.getIntValue(BluetoothGattCharacteristic.FORMAT_UINT8, 0)
                 if (level != null && level in 0..100) {
                     handleGattBatteryValue(idx, level)
                 }
+            }
+        }
+
+        override fun onDescriptorWrite(
+            gatt: BluetoothGatt,
+            descriptor: BluetoothGattDescriptor,
+            status: Int
+        ) {
+            if (descriptor.uuid == CCCD_UUID) {
+                enableNextQueuedBatteryNotification(gatt)
             }
         }
     }
@@ -515,6 +553,9 @@ class BluetoothHeadsetMonitor(context: Context) {
         }
 
         val sameDevice = (_headsetInfo.value.deviceAddress == addr && lastDevice != null)
+        if (!sameDevice) {
+            lastConnectedAtMs = System.currentTimeMillis()
+        }
         lastDevice = primaryDevice
         onPrimaryDeviceChanged?.invoke(primaryDevice)
 
@@ -687,11 +728,18 @@ class BluetoothHeadsetMonitor(context: Context) {
     private fun ensureGattBattery(device: BluetoothDevice, address: String?) {
         if (address == null || !hasConnectPermission()) return
         if (activeGatt != null && activeGattAddress == address) {
-            if (batteryChars.isNotEmpty() && pendingBatteryReadIndices.isEmpty()) {
-                for (i in batteryChars.indices) {
-                    pendingBatteryReadIndices.addLast(i)
+            val shouldStart = synchronized(gattLock) {
+                if (batteryChars.isNotEmpty() && pendingBatteryReadIndices.isEmpty()) {
+                    for (i in batteryChars.indices) {
+                        pendingBatteryReadIndices.addLast(i)
+                    }
+                    true
+                } else {
+                    false
                 }
-                readNextQueuedBatteryChar(activeGatt!!)
+            }
+            if (shouldStart) {
+                activeGatt?.let { readNextQueuedBatteryChar(it) }
             }
             return
         }
@@ -712,23 +760,53 @@ class BluetoothHeadsetMonitor(context: Context) {
     @SuppressLint("MissingPermission")
     private fun readNextQueuedBatteryChar(gatt: BluetoothGatt) {
         if (!hasConnectPermission()) return
-        val nextIndex = pendingBatteryReadIndices.removeFirstOrNull()
-        if (nextIndex == null) {
-            // Enable notifications after sequential initial reads complete
-            batteryChars.firstOrNull()?.let { enableBatteryNotification(gatt, it) }
+        val nextChar: BluetoothGattCharacteristic?
+        val drained: Boolean
+        synchronized(gattLock) {
+            val nextIndex = pendingBatteryReadIndices.removeFirstOrNull()
+            if (nextIndex == null) {
+                nextChar = null
+                pendingNotifyIndices.clear()
+                for (i in batteryChars.indices) {
+                    pendingNotifyIndices.addLast(i)
+                }
+                drained = batteryChars.isNotEmpty()
+            } else {
+                nextChar = batteryChars.getOrNull(nextIndex)
+                drained = false
+            }
+        }
+        if (drained) {
+            // Sequentially enable notifications for ALL battery characteristics (L, R, Case)
+            enableNextQueuedBatteryNotification(gatt)
             return
         }
-        val ch = batteryChars.getOrNull(nextIndex) ?: return
-        runCatching { gatt.readCharacteristic(ch) }
+        nextChar?.let { ch -> runCatching { gatt.readCharacteristic(ch) } }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun enableNextQueuedBatteryNotification(gatt: BluetoothGatt) {
+        if (!hasConnectPermission()) return
+        while (true) {
+            val ch = synchronized(gattLock) {
+                val idx = pendingNotifyIndices.removeFirstOrNull() ?: return
+                batteryChars.getOrNull(idx)
+            } ?: continue
+            if (enableBatteryNotification(gatt, ch)) return
+        }
     }
 
     private fun handleGattBatteryValue(index: Int, level: Int) {
-        if (batteryChars.size >= 2) {
-            gattBatteryValues[index] = level.coerceIn(0, 100)
-            val left = gattBatteryValues[0]
-            val right = gattBatteryValues[1]
-            val caseBat = gattBatteryValues[2]
-            updateSplitBattery(left, right, caseBat, BatterySource.GATT)
+        val snapshot = synchronized(gattLock) {
+            if (batteryChars.size >= 2) {
+                gattBatteryValues[index] = level.coerceIn(0, 100)
+                Triple(gattBatteryValues[0], gattBatteryValues[1], gattBatteryValues[2])
+            } else {
+                null
+            }
+        }
+        if (snapshot != null) {
+            updateSplitBattery(snapshot.first, snapshot.second, snapshot.third, BatterySource.GATT)
         } else {
             updateBattery(level, BatterySource.GATT)
         }
@@ -738,23 +816,26 @@ class BluetoothHeadsetMonitor(context: Context) {
     private fun enableBatteryNotification(
         gatt: BluetoothGatt,
         characteristic: BluetoothGattCharacteristic
-    ) {
-        if (!hasConnectPermission()) return
+    ): Boolean {
+        if (!hasConnectPermission()) return false
         val canNotify = (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
-        if (!canNotify) return
+        if (!canNotify) return false
 
-        runCatching {
+        return runCatching {
             gatt.setCharacteristicNotification(characteristic, true)
-            val descriptor = characteristic.getDescriptor(CCCD_UUID) ?: return
+            val descriptor = characteristic.getDescriptor(CCCD_UUID) ?: return false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                gatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                gatt.writeDescriptor(
+                    descriptor,
+                    BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                ) == android.bluetooth.BluetoothStatusCodes.SUCCESS
             } else {
                 @Suppress("DEPRECATION")
                 descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
                 @Suppress("DEPRECATION")
                 gatt.writeDescriptor(descriptor)
             }
-        }
+        }.getOrDefault(false)
     }
 
     @SuppressLint("MissingPermission")
@@ -765,9 +846,12 @@ class BluetoothHeadsetMonitor(context: Context) {
         }
         activeGatt = null
         activeGattAddress = null
-        batteryChars = emptyList()
-        pendingBatteryReadIndices.clear()
-        gattBatteryValues.clear()
+        synchronized(gattLock) {
+            batteryChars = emptyList()
+            pendingBatteryReadIndices.clear()
+            pendingNotifyIndices.clear()
+            gattBatteryValues.clear()
+        }
     }
 
     private fun updateSplitBattery(

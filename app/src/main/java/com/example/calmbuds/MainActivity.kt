@@ -21,41 +21,46 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
-import com.example.calmbuds.audio.AcousticCleanerController
+import androidx.lifecycle.lifecycleScope
 import com.example.calmbuds.audio.EqualizerManager
-import com.example.calmbuds.audio.FindEarbudsController
-import com.example.calmbuds.audio.HearingTestEngine
-import com.example.calmbuds.audio.SpatialAudioController
 import com.example.calmbuds.bluetooth.CompanionPresenceManager
-import com.example.calmbuds.bluetooth.HeadsetPairingManager
 import com.example.calmbuds.bluetooth.OemAutoStartHelper
 import com.example.calmbuds.data.HeadsetUsageTracker
 import com.example.calmbuds.data.WeatherRepository
 import com.example.calmbuds.service.HeadsetPopupListenerService
 import com.example.calmbuds.service.PopupWallpaperStore
+import com.example.calmbuds.service.TaskReminderScheduler
 import com.example.calmbuds.ui.CalmBudsApp
+import com.example.calmbuds.ui.components.DeviceOrbStyleStore
 import com.example.calmbuds.ui.theme.AppThemeMode
 import com.example.calmbuds.ui.theme.ThemePreferenceStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
+    private val sessionVm: AuriSessionViewModel by viewModels()
     private lateinit var usageTracker: HeadsetUsageTracker
-    private lateinit var pairingManager: HeadsetPairingManager
     private lateinit var equalizerManager: EqualizerManager
-    private lateinit var findController: FindEarbudsController
-    private lateinit var cleanerController: AcousticCleanerController
-    private lateinit var hearingTestEngine: HearingTestEngine
-    private lateinit var spatialAudioController: SpatialAudioController
     private lateinit var weatherRepository: WeatherRepository
     private val hasOverlayPermissionState = mutableStateOf(false)
     private val isIgnoringBatteryOptState = mutableStateOf(false)
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val pairingManager get() = sessionVm.pairingManager
+    private val findController get() = sessionVm.findController
+    private val cleanerController get() = sessionVm.cleanerController
+    private val hearingTestEngine get() = sessionVm.hearingTestEngine
+    private val spatialAudioController get() = sessionVm.spatialAudioController
+    private val calendarRepo get() = sessionVm.calendarRepo
 
     private val bluetoothPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -106,16 +111,16 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri != null) {
-            Thread {
-                val ok = PopupWallpaperStore.saveImageFromUri(applicationContext, uri)
-                mainHandler.post {
-                    Toast.makeText(
-                        this,
-                        if (ok) "已设置图片弹窗壁纸" else "图片加载失败，请重试",
-                        Toast.LENGTH_SHORT
-                    ).show()
+            lifecycleScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    PopupWallpaperStore.saveImageFromUri(applicationContext, uri)
                 }
-            }.start()
+                Toast.makeText(
+                    this@MainActivity,
+                    if (ok) "已设置图片弹窗壁纸" else "图片加载失败，请重试",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 
@@ -124,17 +129,23 @@ class MainActivity : ComponentActivity() {
     ) { uri ->
         if (uri != null) {
             Toast.makeText(this, "正在处理视频（自动截取前 8 秒）…", Toast.LENGTH_SHORT).show()
-            Thread {
-                val ok = PopupWallpaperStore.saveVideoFromUri(applicationContext, uri)
-                mainHandler.post {
-                    Toast.makeText(
-                        this,
-                        if (ok) "已设置动态视频壁纸（最长8秒静音循环）" else "视频读取失败，请换一个 MP4 视频",
-                        Toast.LENGTH_SHORT
-                    ).show()
+            lifecycleScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    PopupWallpaperStore.saveVideoFromUri(applicationContext, uri)
                 }
-            }.start()
+                Toast.makeText(
+                    this@MainActivity,
+                    if (ok) "已设置动态视频壁纸（最长8秒静音循环）" else "视频裁剪失败，请换一个标准 MP4 视频",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
+    }
+
+    private val calendarPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        calendarRepo.refresh()
     }
 
     private val companionAssociateLauncher = registerForActivityResult(
@@ -153,31 +164,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         ThemePreferenceStore.init(applicationContext)
+        DeviceOrbStyleStore.init(applicationContext)
         val initialDark = ThemePreferenceStore.isDarkNow(this)
         applySystemBarStyle(initialDark)
         super.onCreate(savedInstanceState)
 
-        usageTracker = HeadsetUsageTracker.getInstance(applicationContext)
+        usageTracker = sessionVm.usageTracker
         usageTracker.start()
         CompanionPresenceManager.ensureObservingAll(applicationContext)
+        TaskReminderScheduler.rescheduleAllPending(applicationContext)
 
         PopupWallpaperStore.init(applicationContext)
         equalizerManager = EqualizerManager.getInstance(applicationContext)
-        findController = FindEarbudsController(applicationContext)
-        cleanerController = AcousticCleanerController(applicationContext)
-        hearingTestEngine = HearingTestEngine(applicationContext)
-        spatialAudioController = SpatialAudioController(applicationContext)
         weatherRepository = WeatherRepository.getInstance(applicationContext)
         weatherRepository.refreshIfStale()
+        calendarRepo.refresh()
         hasOverlayPermissionState.value = Settings.canDrawOverlays(this)
         isIgnoringBatteryOptState.value = checkIgnoringBatteryOptimizations()
-
-        pairingManager = HeadsetPairingManager(applicationContext) {
-            usageTracker.refreshHeadset()
-            syncBondedToStats()
-            mainHandler.postDelayed({ usageTracker.refreshHeadset() }, 2500)
-            mainHandler.postDelayed({ usageTracker.refreshHeadset() }, 6000)
-        }
         syncBondedToStats()
 
         val repo = usageTracker.repository
@@ -211,6 +214,7 @@ class MainActivity : ComponentActivity() {
             val companionState by CompanionPresenceManager.state.collectAsState()
             val statsSnapshot by repo.statsSnapshot.collectAsState()
             val devicesSnapshot by repo.devicesSnapshot.collectAsState()
+            val calendarState by calendarRepo.state.collectAsState()
 
             CalmBudsApp(
                 themeMode = themeMode,
@@ -235,6 +239,25 @@ class MainActivity : ComponentActivity() {
                 pairing = pairing,
                 statsSnapshot = statsSnapshot,
                 devicesSnapshot = devicesSnapshot,
+                calendarState = calendarState,
+                onRequestCalendarPermission = ::requestCalendarPermissions,
+                onRefreshCalendar = { calendarRepo.refresh() },
+                onCreateTaskReminder = { title, note, eventMs, beforeMin, syncCal ->
+                    requestNotificationPermissionIfNeeded()
+                    val ok = calendarRepo.addTaskReminder(title, note, eventMs, beforeMin, syncCal)
+                    Toast.makeText(
+                        this,
+                        if (ok) "已保存提醒${if (syncCal && calendarRepo.hasWritePermission()) "并同步至系统日历" else ""}" else "创建失败，请检查标题",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                onToggleTaskCompleted = { id, done -> calendarRepo.setTaskCompleted(id, done) },
+                onDeleteTaskReminder = { id -> calendarRepo.deleteTaskReminder(id) },
+                onRemindSystemEvent = { ev ->
+                    requestNotificationPermissionIfNeeded()
+                    calendarRepo.remindForSystemEvent(ev, 10)
+                    Toast.makeText(this, "已为「${ev.title}」开启提前 10 分钟提醒", Toast.LENGTH_SHORT).show()
+                },
                 onSelectStatsPeriod = repo::setStatsPeriod,
                 onSelectDevicesPeriod = repo::setDevicesPeriod,
                 onRequestBluetoothPermission = ::requestBluetoothPermission,
@@ -365,11 +388,19 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (::usageTracker.isInitialized) {
+            usageTracker.repository.setUiForeground(true)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         hasOverlayPermissionState.value = Settings.canDrawOverlays(this)
         isIgnoringBatteryOptState.value = checkIgnoringBatteryOptimizations()
         CompanionPresenceManager.ensureObservingAll(applicationContext)
+        calendarRepo.refresh()
         if (::usageTracker.isInitialized) {
             usageTracker.refreshHeadset()
             usageTracker.safeVolumeGuard.refreshStateOnly()
@@ -378,18 +409,12 @@ class MainActivity : ComponentActivity() {
         if (::equalizerManager.isInitialized) {
             equalizerManager.refreshSystemAccessibilityFlags()
         }
-        if (::cleanerController.isInitialized) {
-            cleanerController.refreshMonoStatus()
-        }
-        if (::spatialAudioController.isInitialized) {
-            spatialAudioController.refreshSystemSpatializerState()
-        }
+        cleanerController.refreshMonoStatus()
+        spatialAudioController.refreshSystemSpatializerState()
         if (::weatherRepository.isInitialized) {
             weatherRepository.refreshIfStale()
         }
-        if (::pairingManager.isInitialized) {
-            syncBondedToStats()
-        }
+        syncBondedToStats()
     }
 
     private fun checkIgnoringBatteryOptimizations(): Boolean {
@@ -454,41 +479,31 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        // Android 17 mandatory guard: stop hearing test & in-app binaural audition immediately on background/lock
-        if (::hearingTestEngine.isInitialized) {
-            hearingTestEngine.pauseAndReleaseAudio()
-        }
-        if (::spatialAudioController.isInitialized) {
-            spatialAudioController.stopAudition()
-        }
+        // Android 17 mandatory guard: stop hearing test immediately on background/lock
+        hearingTestEngine.pauseAndReleaseAudio()
         super.onPause()
     }
 
     override fun onStop() {
-        if (::pairingManager.isInitialized) {
-            pairingManager.stopScan()
+        pairingManager.stopScan()
+        if (::usageTracker.isInitialized) {
+            usageTracker.repository.setUiForeground(false)
         }
         super.onStop()
     }
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
-        if (::findController.isInitialized) {
-            findController.release()
-        }
-        if (::cleanerController.isInitialized) {
-            cleanerController.release()
-        }
-        if (::hearingTestEngine.isInitialized) {
-            hearingTestEngine.release()
-        }
-        if (::spatialAudioController.isInitialized) {
-            spatialAudioController.release()
-        }
-        if (::pairingManager.isInitialized) {
-            pairingManager.release()
-        }
         super.onDestroy()
+    }
+
+    private fun requestCalendarPermissions() {
+        calendarPermissionLauncher.launch(
+            arrayOf(
+                Manifest.permission.READ_CALENDAR,
+                Manifest.permission.WRITE_CALENDAR
+            )
+        )
     }
 
     private fun openAccessibilitySettings() {

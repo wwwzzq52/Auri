@@ -60,8 +60,25 @@ class WearDurationReminder private constructor(context: Context) {
 
     init {
         createChannel()
+        restorePersistedWearSession()
         recomputeNextTrigger()
         publishState()
+    }
+
+    private fun restorePersistedWearSession() {
+        val lastTick = prefs.getLong(KEY_LAST_TICK_MS, 0L)
+        val savedSec = prefs.getLong(KEY_SAVED_WEAR_SEC, 0L)
+        if (lastTick > 0L && savedSec > 0L && (System.currentTimeMillis() - lastTick) < REST_RESET_MS) {
+            continuousWearSec = savedSec
+            disconnectedSinceMs = lastTick
+        }
+    }
+
+    private fun persistWearSession(nowMs: Long) {
+        prefs.edit()
+            .putLong(KEY_SAVED_WEAR_SEC, continuousWearSec)
+            .putLong(KEY_LAST_TICK_MS, nowMs)
+            .apply()
     }
 
     fun isEnabled(): Boolean = prefs.getBoolean(KEY_ENABLED, true)
@@ -127,6 +144,7 @@ class WearDurationReminder private constructor(context: Context) {
         if (currentlyConnected) {
             currentlyConnected = false
             disconnectedSinceMs = nowMs
+            persistWearSession(nowMs)
             publishState()
         }
     }
@@ -139,6 +157,9 @@ class WearDurationReminder private constructor(context: Context) {
             onConnected(deviceName, nowMs)
         }
         continuousWearSec += stepSec.coerceAtLeast(1L)
+        if (continuousWearSec % 15L == 0L || continuousWearSec >= getThresholdSeconds()) {
+            persistWearSession(nowMs)
+        }
 
         val enabled = isEnabled()
         val thresholdSec = getThresholdSeconds()
@@ -151,7 +172,7 @@ class WearDurationReminder private constructor(context: Context) {
             remindersSent++
             lastAlertMs = nowMs
             nextReminderAtSec = if (isRepeatEnabled()) {
-                continuousWearSec + maxOf(thresholdSec, REPEAT_INTERVAL_SEC).coerceAtMost(REPEAT_INTERVAL_SEC)
+                continuousWearSec + thresholdSec.coerceAtMost(REPEAT_INTERVAL_SEC)
             } else {
                 Long.MAX_VALUE
             }
@@ -205,6 +226,10 @@ class WearDurationReminder private constructor(context: Context) {
         remindersSent = 0
         snoozedUntilMs = 0L
         nextReminderAtSec = getThresholdSeconds()
+        prefs.edit()
+            .remove(KEY_SAVED_WEAR_SEC)
+            .remove(KEY_LAST_TICK_MS)
+            .apply()
     }
 
     private fun recomputeNextTrigger() {
@@ -348,6 +373,8 @@ class WearDurationReminder private constructor(context: Context) {
         private const val KEY_MINUTES = "wear_reminder_minutes"
         private const val KEY_SECONDS = "wear_reminder_seconds"
         private const val KEY_REPEAT = "wear_reminder_repeat"
+        private const val KEY_SAVED_WEAR_SEC = "wear_reminder_saved_sec"
+        private const val KEY_LAST_TICK_MS = "wear_reminder_last_tick_ms"
 
         const val DEFAULT_MINUTES = 60
         const val MIN_SECONDS = 5L

@@ -29,7 +29,7 @@ data class HearingTestUiState(
     val isTesting: Boolean = false,
     val currentEar: TestEar = TestEar.LEFT,
     val freqIndex: Int = 0,               // 0..5 across 250..8000 Hz
-    val toneLevelDbFs: Float = -38f,      // -60 dBFS (very quiet) .. -12 dBFS (loud, ear-safe cap)
+    val toneLevelDbFs: Float = -38f,      // -60 dBFS (very quiet) .. -6 dBFS (loud, ear-safe cap)
     val leftMeasuredDb: List<Float?> = List(6) { null },
     val rightMeasuredDb: List<Float?> = List(6) { null },
     val statusNote: String = "在安静环境中佩戴耳机，从轻声开始调节到「刚好能听见」该频率纯音。"
@@ -58,6 +58,9 @@ class HearingTestEngine(context: Context) {
 
     @Volatile
     private var playing = false
+
+    @Volatile
+    private var sessionToken: Long = 0L
 
     @Volatile
     private var activeFreqHz: Double = 1000.0
@@ -120,8 +123,8 @@ class HearingTestEngine(context: Context) {
      */
     fun confirmCurrentThreshold(): Pair<List<Float>, List<Float>>? {
         val s = _uiState.value
-        // Convert dBFS (-60..-12) into positive relative threshold elevation (0..48 dB)
-        val thresholdElevation = (s.toneLevelDbFs - MIN_DBFS).coerceIn(0f, 48f)
+        // Convert dBFS (-60..-6) into positive relative threshold elevation (0..54 dB)
+        val thresholdElevation = (s.toneLevelDbFs - MIN_DBFS).coerceIn(0f, MAX_DBFS - MIN_DBFS)
         val newLeft = s.leftMeasuredDb.toMutableList()
         val newRight = s.rightMeasuredDb.toMutableList()
         if (s.currentEar == TestEar.LEFT) {
@@ -183,12 +186,13 @@ class HearingTestEngine(context: Context) {
      * Immediately halts PCM writes, stops/releases AudioTrack, and abandons AudioFocus.
      */
     fun pauseAndReleaseAudio(note: String = "已暂停提示音。") {
+        sessionToken++
         playing = false
         isTestingGlobally = false
         playJob?.cancel()
         playJob = null
         abandonFocus()
-        EqualizerManager.getInstance(appContext).setTemporarilyBypassed(false)
+        EqualizerManager.getInstance(appContext).setTemporarilyBypassed(BYPASS_REASON, false)
         SafeVolumeGuard.getInstance(appContext).refreshStateOnly()
         _uiState.update {
             it.copy(isTesting = false, statusNote = note)
@@ -228,14 +232,15 @@ class HearingTestEngine(context: Context) {
         }
         focusRequest = req
 
-        // Bypass global EQ & SafeVolumeGuard during hearing test so user can test full volume range & pure L/R!
-        EqualizerManager.getInstance(appContext).setTemporarilyBypassed(true)
+        // Bypass global EQ & SafeVolumeGuard during hearing test so L/R isolation stays exact
+        EqualizerManager.getInstance(appContext).setTemporarilyBypassed(BYPASS_REASON, true)
+        val myToken = ++sessionToken
         isTestingGlobally = true
         playing = true
         _uiState.update {
             it.copy(
                 isTesting = true,
-                statusNote = "正在播放${it.currentEar.label}提示音，可自由调节音量"
+                statusNote = "正在播放${it.currentEar.label}提示音，请调至刚好能听见"
             )
         }
 
@@ -253,11 +258,11 @@ class HearingTestEngine(context: Context) {
             track.play()
 
             try {
-                while (isActive && playing) {
+                while (isActive && playing && myToken == sessionToken) {
                     val freq = activeFreqHz
                     val ear = activeEar
-                    // Full unrestricted digital dynamic range up to 0 dBFS (0.95 peak) so earbuds can be tested freely!
-                    val amp = 10.0.pow(activeLevelDbFs.toDouble() / 20.0).coerceIn(0.0005, 0.95)
+                    // Ear-safe dynamic range capped at MAX_DBFS (-6 dBFS ≈ 0.50 peak)
+                    val amp = 10.0.pow(activeLevelDbFs.toDouble() / 20.0).coerceIn(0.0005, 0.51)
                     val playLeft = ear == TestEar.LEFT
                     val playRight = ear == TestEar.RIGHT
                     val phaseInc = (2.0 * PI * freq) / sr
@@ -295,18 +300,20 @@ class HearingTestEngine(context: Context) {
                     if (written < 0) break
                 }
             } finally {
-                playing = false
-                isTestingGlobally = false
                 runCatching {
                     track.pause()
                     track.flush()
                     track.stop()
                 }
                 track.release()
-                abandonFocus()
-                EqualizerManager.getInstance(appContext).setTemporarilyBypassed(false)
-                SafeVolumeGuard.getInstance(appContext).refreshStateOnly()
-                _uiState.update { it.copy(isTesting = false) }
+                if (myToken == sessionToken) {
+                    playing = false
+                    isTestingGlobally = false
+                    abandonFocus()
+                    EqualizerManager.getInstance(appContext).setTemporarilyBypassed(BYPASS_REASON, false)
+                    SafeVolumeGuard.getInstance(appContext).refreshStateOnly()
+                    _uiState.update { it.copy(isTesting = false) }
+                }
             }
         }
     }
@@ -319,11 +326,12 @@ class HearingTestEngine(context: Context) {
     }
 
     companion object {
+        private const val BYPASS_REASON = "HEARING_TEST"
         private const val HANN_FADE_MS = 25
         private const val TONE_MS = 320
         private const val CYCLE_MS = 600
         const val MIN_DBFS = -60f
-        const val MAX_DBFS = 0f
+        const val MAX_DBFS = -6f
 
         @Volatile
         var isTestingGlobally: Boolean = false
