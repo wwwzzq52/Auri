@@ -89,13 +89,15 @@ fun DevicesTab(
     var topIndex by remember(cardCount) { mutableIntStateOf(0) }
     var orbSurgeTrigger by remember { mutableIntStateOf(0) }
     var cardDragFraction by remember { mutableFloatStateOf(0f) }
+    val worldDrift = remember { Animatable(0f) }
+    val orbScope = rememberCoroutineScope()
     val selectedOrbStyle by DeviceOrbStyleStore.style.collectAsState()
     val customMediaState by DeviceOrbMediaStore.state.collectAsState()
     val safeTop = topIndex.coerceIn(0, (cardCount - 1).coerceAtLeast(0))
     var showPeriodMenu by remember { mutableStateOf(false) }
     val view = LocalView.current
     val context = LocalContext.current
-    val hasPortalVideo = selectedOrbStyle != DeviceOrbStyle.CUSTOM || customMediaState.hasCustom
+    val hasCustomPortal = selectedOrbStyle == DeviceOrbStyle.CUSTOM && customMediaState.hasCustom
 
     Column(
         modifier = Modifier
@@ -153,18 +155,19 @@ fun DevicesTab(
             }
         }
 
-        // Silent reference video hero portal linked in real time to bottom card drag!
+        // Frameless nature light art linked in real time to bottom card drag & swipe inertia!
         AuroraEnergyOrbContainer(
             surgeTrigger = orbSurgeTrigger,
             style = selectedOrbStyle,
             dragFraction = cardDragFraction,
+            worldDrift = worldDrift.value,
             onPickCustomMedia = onPickCustomOrbMedia,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            val primaryColor = if (hasPortalVideo) androidx.compose.ui.graphics.Color.White else CalmColors.TextPrimary
-            val subColor = if (hasPortalVideo) androidx.compose.ui.graphics.Color.White.copy(alpha = 0.84f) else CalmColors.TextSecondary
+            val primaryColor = if (hasCustomPortal) androidx.compose.ui.graphics.Color.White else CalmColors.TextPrimary
+            val subColor = if (hasCustomPortal) androidx.compose.ui.graphics.Color.White.copy(alpha = 0.84f) else CalmColors.TextSecondary
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -236,10 +239,16 @@ fun DevicesTab(
             headset = headset,
             topIndex = safeTop,
             onDragFractionChange = { cardDragFraction = it },
-            onAdvanceNext = {
+            onAdvanceNext = { dir ->
                 if (cardCount > 1) {
                     topIndex = (safeTop + 1) % cardCount
                     orbSurgeTrigger++
+                    orbScope.launch {
+                        worldDrift.animateTo(
+                            targetValue = worldDrift.targetValue + dir,
+                            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+                        )
+                    }
                 }
             },
             onDeviceClick = onDeviceClick,
@@ -299,7 +308,7 @@ private fun DraggableDeviceCardStack(
     headset: HeadsetInfo,
     topIndex: Int,
     onDragFractionChange: (Float) -> Unit,
-    onAdvanceNext: () -> Unit,
+    onAdvanceNext: (Float) -> Unit,
     onDeviceClick: (DeviceUsageStat) -> Unit,
     onDeviceLongClick: (DeviceUsageStat) -> Unit,
     onAddDeviceClick: () -> Unit,
@@ -394,7 +403,7 @@ private fun DraggableDeviceCardStack(
                                             targetValue = dir * stackWidthPx * 1.55f,
                                             animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
                                         )
-                                        onAdvanceNext()
+                                        onAdvanceNext(dir)
                                         offsetX.snapTo(0f)
                                         isFlingingOut = false
                                     }
