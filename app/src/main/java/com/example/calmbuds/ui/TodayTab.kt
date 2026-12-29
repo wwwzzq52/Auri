@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.calmbuds.audio.SafeVolumeGuard
 import com.example.calmbuds.audio.SafeVolumeGuardState
+import com.example.calmbuds.bluetooth.CompanionPresenceState
+import com.example.calmbuds.bluetooth.OemAutoStartHelper
 import com.example.calmbuds.data.WeatherUiState
 import com.example.calmbuds.model.AncMode
 import com.example.calmbuds.model.AncUiState
@@ -104,6 +106,7 @@ fun TodayTab(
     wearReminderState: WearReminderState,
     hasOverlayPermission: Boolean,
     isIgnoringBatteryOpt: Boolean,
+    companionState: CompanionPresenceState,
     liveDb: Float,
     isAudioPlaying: Boolean,
     onRefreshWeather: () -> Unit,
@@ -112,6 +115,7 @@ fun TodayTab(
     onRequestBluetoothPermission: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRequestIgnoreBatteryOpt: () -> Unit,
+    onAssociateCompanion: () -> Unit,
     onOpenAppBackgroundSettings: () -> Unit,
     onRefreshHeadset: () -> Unit,
     onOpenPairing: () -> Unit,
@@ -167,8 +171,10 @@ fun TodayTab(
             }
         }
 
-        // Auto-hiding setup guide: disappears completely once desktop popup permissions are ready
-        if (stats.connectPopupEnabled && (!hasOverlayPermission || (!isIgnoringBatteryOpt && !batteryTipDismissed))) {
+        // Auto-hiding universal background-popup readiness card (covers ALL Android brands!)
+        val needsCompanionBind = companionState.isSupported && !companionState.observingActive && headset.hasPermission
+        val needsAnyBackgroundSetup = !hasOverlayPermission || (!isIgnoringBatteryOpt && !batteryTipDismissed) || (needsCompanionBind && !batteryTipDismissed)
+        if (stats.connectPopupEnabled && needsAnyBackgroundSetup) {
             item {
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
@@ -183,7 +189,7 @@ fun TodayTab(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "请授予「显示在其他应用上层」权限，否则只能在进入软件后看到弹窗。",
+                                text = "请授予「显示在其他应用上层」权限，连上蓝牙即可无需打开软件自动弹窗。",
                                 color = CalmColors.TextSecondary,
                                 fontSize = 12.sp,
                                 lineHeight = 17.sp
@@ -202,7 +208,7 @@ fun TodayTab(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "防止后台被系统清理",
+                                    text = "确保不进软件 100% 弹窗",
                                     color = CalmColors.TextPrimary,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold
@@ -218,24 +224,35 @@ fun TodayTab(
                                 )
                             }
                             Text(
-                                text = "允许后台无限制运行后，息屏或退回桌面久放也能稳定弹出耳机卡片。",
+                                text = OemAutoStartHelper.getBrandGuidance(),
                                 color = CalmColors.TextSecondary,
                                 fontSize = 12.sp,
                                 lineHeight = 17.sp
                             )
+                            if (needsCompanionBind) {
+                                GlassButton(
+                                    text = if (headset.isConnected) "一键绑定当前耳机系统唤醒（推荐）" else "绑定系统级开盒唤醒（杀后台必弹）",
+                                    onClick = onAssociateCompanion,
+                                    tone = GlassButtonTone.ACCENT,
+                                    compact = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                if (!isIgnoringBatteryOpt) {
+                                    GlassButton(
+                                        text = "允许后台无限制",
+                                        onClick = onRequestIgnoreBatteryOpt,
+                                        tone = GlassButtonTone.NEUTRAL,
+                                        compact = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                                 GlassButton(
-                                    text = "允许后台无限制",
-                                    onClick = onRequestIgnoreBatteryOpt,
-                                    tone = GlassButtonTone.ACCENT,
-                                    compact = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                GlassButton(
-                                    text = "自启动设置",
+                                    text = "自启动 / 后台弹出",
                                     onClick = onOpenAppBackgroundSettings,
                                     tone = GlassButtonTone.NEUTRAL,
                                     compact = true,
@@ -267,8 +284,8 @@ fun TodayTab(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(9.dp)
                         ) {
-                            IosSquircleBadge(backgroundColor = CalmColors.AccentBlue, size = 28.dp) {
-                                HeadphoneMiniIcon(tint = Color.White, size = 15.dp)
+                            IosSquircleBadge(backgroundColor = CalmColors.AccentSoft, size = 28.dp) {
+                                HeadphoneMiniIcon(tint = CalmColors.AccentBlue, size = 15.dp)
                             }
                             Text(
                                 text = "我的耳机",
@@ -431,14 +448,14 @@ fun TodayTab(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            IosSquircleBadge(backgroundColor = CalmColors.AccentBlue, size = 24.dp) {
-                                SunIcon(tint = Color.White, size = 13.dp)
+                            IosSquircleBadge(backgroundColor = CalmColors.AccentSoft, size = 24.dp) {
+                                SunIcon(tint = CalmColors.AccentBlue, size = 13.dp)
                             }
                             Text(
                                 text = "今日佩戴",
-                                color = CalmColors.AccentBlue,
+                                color = CalmColors.TextSecondary,
                                 fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                         DurationHeadline(
@@ -467,14 +484,14 @@ fun TodayTab(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            IosSquircleBadge(backgroundColor = metricColor, size = 24.dp) {
-                                WaveformIcon(tint = Color.White, size = 13.dp)
+                            IosSquircleBadge(backgroundColor = CalmColors.AccentSoft, size = 24.dp) {
+                                WaveformIcon(tint = CalmColors.AccentBlue, size = 13.dp)
                             }
                             Text(
                                 text = "今日音量",
-                                color = metricColor,
+                                color = CalmColors.TextSecondary,
                                 fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                         Row(verticalAlignment = Alignment.Bottom) {
@@ -601,8 +618,8 @@ private fun HearingCareCard(
                 } else {
                     "开启后防止耳机连接提示音或误触炸耳"
                 },
-                badgeColor = CalmColors.SafeGreen,
-                badgeIcon = { ShieldCheckIcon(tint = Color.White, size = 16.dp) }
+                badgeColor = CalmColors.AccentSoft,
+                badgeIcon = { ShieldCheckIcon(tint = CalmColors.AccentBlue, size = 16.dp) }
             ) {
                 GlassToggleSwitch(
                     checked = safeVolumeState.enabled,
@@ -644,8 +661,8 @@ private fun HearingCareCard(
                 } else {
                     "自定义时长定时提醒摘下耳机休息"
                 },
-                badgeColor = CalmColors.WarnAmber,
-                badgeIcon = { ClockIcon(tint = Color.White, size = 16.dp) }
+                badgeColor = CalmColors.AccentSoft,
+                badgeIcon = { ClockIcon(tint = CalmColors.AccentBlue, size = 16.dp) }
             ) {
                 GlassToggleSwitch(
                     checked = wearState.enabled,
@@ -922,13 +939,15 @@ private fun HourlyDistributionChart(minutes: List<Int>) {
         }
     }
 
-    val defaultIdx = remember(minutes) {
-        minutes.indexOfLast { it > 0 }.takeIf { it >= 0 } ?: 12
+    val defaultIdx: Int? = remember(minutes) {
+        minutes.indexOfLast { it > 0 }.takeIf { it >= 0 }
     }
-    var selectedHour by remember(defaultIdx) { mutableIntStateOf(defaultIdx) }
+    var selectedHour by remember(defaultIdx) { mutableStateOf(defaultIdx) }
 
-    val safeSelected = selectedHour.coerceIn(0, (minutes.size - 1).coerceAtLeast(0))
-    val selectedMin = minutes.getOrElse(safeSelected) { 0 }
+    val safeSelected: Int? = selectedHour?.takeIf { idx ->
+        idx in minutes.indices && minutes[idx] > 0
+    }
+    val selectedMin = safeSelected?.let { minutes.getOrElse(it) { 0 } } ?: 0
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -936,17 +955,23 @@ private fun HourlyDistributionChart(minutes: List<Int>) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "%02d:00 - %02d:00".format(safeSelected, safeSelected + 1),
-            color = CalmColors.TextPrimary,
+            text = if (safeSelected != null) {
+                "%02d:00 - %02d:00".format(safeSelected, safeSelected + 1)
+            } else {
+                "今日暂未佩戴"
+            },
+            color = if (safeSelected != null) CalmColors.TextPrimary else CalmColors.TextSecondary,
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold
         )
-        Text(
-            text = if (selectedMin > 0) "${selectedMin} 分钟" else "未佩戴",
-            color = if (selectedMin > 0) greenTop else CalmColors.TextMuted,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold
-        )
+        if (safeSelected != null && selectedMin > 0) {
+            Text(
+                text = "${selectedMin} 分钟",
+                color = greenTop,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -978,24 +1003,28 @@ private fun HourlyDistributionChart(minutes: List<Int>) {
 
             Spacer(modifier = Modifier.width(6.dp))
 
-            // Combo Bar + Line Chart (silent touch/drag — NO vertical hairline, NO drag vibration!)
+            // Combo Bar + Line Chart: unworn hours (0 min) CANNOT be tapped or selected!
             Canvas(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .pointerInput(minutes.size) {
+                    .pointerInput(minutes) {
                         val count = minutes.size.coerceAtLeast(1)
                         detectTapGestures { offset ->
                             val idx = ((offset.x / size.width.coerceAtLeast(1)) * count).toInt().coerceIn(0, count - 1)
-                            selectedHour = idx
+                            if (minutes.getOrElse(idx) { 0 } > 0) {
+                                selectedHour = idx
+                            }
                         }
                     }
-                    .pointerInput(minutes.size) {
+                    .pointerInput(minutes) {
                         val count = minutes.size.coerceAtLeast(1)
                         detectHorizontalDragGestures { change, _ ->
                             change.consume()
                             val idx = ((change.position.x / size.width.coerceAtLeast(1)) * count).toInt().coerceIn(0, count - 1)
-                            selectedHour = idx
+                            if (minutes.getOrElse(idx) { 0 } > 0) {
+                                selectedHour = idx
+                            }
                         }
                     }
             ) {
@@ -1028,11 +1057,11 @@ private fun HourlyDistributionChart(minutes: List<Int>) {
                 minutes.forEachIndexed { idx, value ->
                     val left = idx * (barW + gap)
                     val cx = left + barW / 2f
-                    val isSel = idx == safeSelected
+                    val isSel = safeSelected != null && idx == safeSelected && value > 0
                     val ratio = (value.toFloat() / maxMinutes).coerceIn(0f, 1f)
 
                     if (isSel) {
-                        val barH = if (value > 0) (plotH * ratio).coerceAtLeast(14.dp.toPx()) else 10.dp.toPx()
+                        val barH = (plotH * ratio).coerceAtLeast(14.dp.toPx())
                         val barTop = baseY - barH
                         barTopYs[idx] = barTop
                         selectedCenterX = cx
@@ -1125,7 +1154,7 @@ private fun HourlyDistributionChart(minutes: List<Int>) {
 
                     // Crisp data nodes along active hours + highlighted node on selected hour
                     pointCoords.forEach { (idx, pt) ->
-                        if (idx == safeSelected) {
+                        if (safeSelected != null && idx == safeSelected) {
                             drawCircle(color = ringHaloColor, radius = 4.8.dp.toPx(), center = pt)
                             drawCircle(color = lineColor, radius = 3.0.dp.toPx(), center = pt)
                         } else if (minutes[idx] > 0) {
@@ -1135,17 +1164,19 @@ private fun HourlyDistributionChart(minutes: List<Int>) {
                     }
                 }
 
-                // 3. White-haloed green marker dot at the top cap of the selected bar
-                drawCircle(
-                    color = ringHaloColor,
-                    radius = 5.4.dp.toPx(),
-                    center = Offset(selectedCenterX, selectedTopY)
-                )
-                drawCircle(
-                    color = greenTop,
-                    radius = 3.2.dp.toPx(),
-                    center = Offset(selectedCenterX, selectedTopY)
-                )
+                // 3. White-haloed green marker dot at top cap of selected WORN bar ONLY
+                if (safeSelected != null) {
+                    drawCircle(
+                        color = ringHaloColor,
+                        radius = 5.4.dp.toPx(),
+                        center = Offset(selectedCenterX, selectedTopY)
+                    )
+                    drawCircle(
+                        color = greenTop,
+                        radius = 3.2.dp.toPx(),
+                        center = Offset(selectedCenterX, selectedTopY)
+                    )
+                }
             }
         }
 

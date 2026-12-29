@@ -370,6 +370,18 @@ class HeadsetStatsRepository private constructor(context: Context) {
         }
     }
 
+    fun hasTrackedDevice(deviceId: String?): Boolean {
+        val id = deviceId?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        return runCatching {
+            synchronized(dbLock) {
+                dbHelper.readableDatabase.rawQuery(
+                    "SELECT 1 FROM $TABLE_DEVICES WHERE UPPER($COL_DEV_ID) = UPPER(?) LIMIT 1",
+                    arrayOf(id)
+                ).use { it.moveToFirst() }
+            }
+        }.getOrDefault(false)
+    }
+
     fun getSessionsForDevice(deviceId: String, limit: Int = 50): List<ListeningSession> {
         synchronized(dbLock) {
             val devices = readAllDevicesLocked().associateBy { it.id }
@@ -759,6 +771,13 @@ class HeadsetStatsRepository private constructor(context: Context) {
             if (sec in 1L..59L) 1 else (sec / 60L).toInt()
         }
 
+        // Current calendar week (Monday -> Sunday) daily totals for the Weekly Line Chart
+        val todayDowIdx = (today.dayOfWeek.value - 1).coerceIn(0, 6) // 0=Mon .. 6=Sun
+        val mondayDate = today.minusDays(todayDowIdx.toLong())
+        val weeklyDailySec = (0..6).map { offset ->
+            allByDay[mondayDate.plusDays(offset.toLong())] ?: 0L
+        }
+
         return StatsSnapshot(
             period = period,
             dateRangeLabel = dateRangeLabel,
@@ -777,6 +796,8 @@ class HeadsetStatsRepository private constructor(context: Context) {
             todayTotalSec = todaySec,
             todayAvgVolumeDb = todayDb,
             todayHourlyMinutes = hourlyMinutes,
+            weeklyDailySeconds = weeklyDailySec,
+            todayDayOfWeekIndex = todayDowIdx,
             activeSessionStartMs = activeStart,
             allDevices = devices,
             mergedDevices = mergedDevices,

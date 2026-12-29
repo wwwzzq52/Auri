@@ -45,6 +45,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.calmbuds.bluetooth.CompanionPresenceState
+import com.example.calmbuds.bluetooth.OemAutoStartHelper
 import com.example.calmbuds.model.DeviceIconType
 import com.example.calmbuds.model.DeviceSortMode
 import com.example.calmbuds.model.DeviceUsageStat
@@ -55,6 +57,7 @@ import com.example.calmbuds.model.StatsSnapshot
 import com.example.calmbuds.model.TrackedDevice
 import com.example.calmbuds.model.formatDurationCompact
 import com.example.calmbuds.model.formatSharePercent
+import com.example.calmbuds.service.PopupWallpaperMediaType
 import com.example.calmbuds.service.PopupWallpaperStore
 import com.example.calmbuds.ui.components.DeviceArtwork
 import com.example.calmbuds.ui.components.DurationHeadline
@@ -517,12 +520,15 @@ fun StatsSettingsSheet(
     themeMode: AppThemeMode,
     hasOverlayPermission: Boolean,
     isIgnoringBatteryOpt: Boolean,
+    companionState: CompanionPresenceState,
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRequestIgnoreBatteryOpt: () -> Unit,
+    onAssociateCompanion: () -> Unit,
     onOpenAppBackgroundSettings: () -> Unit,
     onToggleConnectPopup: (Boolean) -> Unit,
-    onPickPopupWallpaper: () -> Unit,
+    onPickPopupWallpaperImage: () -> Unit,
+    onPickPopupWallpaperVideo: () -> Unit,
     onClearPopupWallpaper: () -> Unit,
     onPopupWallpaperDimChange: (Float) -> Unit,
     onToggleOnlyWhenPlaying: (Boolean) -> Unit,
@@ -540,7 +546,7 @@ fun StatsSettingsSheet(
 
     RubberBandBottomSheet(
         onDismiss = onDismiss,
-        initialFraction = 0.70f
+        initialFraction = 0.78f
     ) {
         Column(
             modifier = Modifier
@@ -567,7 +573,7 @@ fun StatsSettingsSheet(
 
             HorizontalDivider(color = CalmColors.Divider)
 
-            // 2. Connect popup & custom wallpaper
+            // 2. Universal background Bluetooth popup setup
             DarkToggleRow(
                 label = "耳机连接时弹出桌面卡片",
                 checked = stats.connectPopupEnabled,
@@ -608,10 +614,41 @@ fun StatsSettingsSheet(
                         )
                     }
                 }
+                if (companionState.isSupported) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("系统级开盒唤醒（不进软件弹窗）", color = CalmColors.TextSecondary, fontSize = 12.5.sp)
+                            if (companionState.associatedAddresses.isNotEmpty()) {
+                                Text(
+                                    text = "已绑定 ${companionState.associatedAddresses.size} 台耳机",
+                                    color = CalmColors.SafeGreen,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                        GlassButton(
+                            text = if (companionState.associatedAddresses.isNotEmpty()) "添加耳机" else "去绑定",
+                            onClick = onAssociateCompanion,
+                            tone = if (companionState.associatedAddresses.isEmpty()) GlassButtonTone.ACCENT else GlassButtonTone.NEUTRAL,
+                            compact = true
+                        )
+                    }
+                }
                 Text(
-                    text = "若划掉后台后不弹窗，点此前往系统应用详情开启「自启动」",
+                    text = OemAutoStartHelper.getBrandGuidance(),
+                    color = CalmColors.TextMuted,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+                Text(
+                    text = "一键前往本机「自启动 / 后台弹出界面」设置 →",
                     color = CalmColors.AccentBlue,
-                    fontSize = 12.sp,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(onClick = onOpenAppBackgroundSettings)
@@ -620,11 +657,11 @@ fun StatsSettingsSheet(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("弹窗壁纸", color = CalmColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("弹窗壁纸（支持图片或 ≤8 秒视频）", color = CalmColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(84.dp)
+                        .height(88.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .background(
                             Brush.verticalGradient(
@@ -647,9 +684,17 @@ fun StatsSettingsSheet(
                                 .background(Color(0xFF141210).copy(alpha = dimVal))
                         )
                     }
+                    val badgeLabel = when {
+                        wallpaperState.mediaType == PopupWallpaperMediaType.VIDEO -> {
+                            val secText = String.format("%.1f", wallpaperState.videoDurationMs / 1000f)
+                            "动态视频壁纸 · ${secText}秒静音循环"
+                        }
+                        wallpaperState.mediaType == PopupWallpaperMediaType.IMAGE -> "已设置图片壁纸"
+                        else -> "跟随当前主题样式"
+                    }
                     Text(
-                        text = if (previewBmp != null) "已设置自定义壁纸" else "跟随当前主题样式",
-                        color = if (previewBmp != null) Color(0xFFF5F2EC) else palette.textSecondary,
+                        text = badgeLabel,
+                        color = if (wallpaperState.hasWallpaper) Color(0xFFF5F2EC) else palette.textSecondary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -657,25 +702,39 @@ fun StatsSettingsSheet(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     GlassButton(
-                        text = "选择壁纸",
-                        onClick = onPickPopupWallpaper,
+                        text = "选择图片",
+                        onClick = onPickPopupWallpaperImage,
+                        tone = GlassButtonTone.NEUTRAL,
+                        compact = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    GlassButton(
+                        text = "选择视频 (≤8s)",
+                        onClick = onPickPopupWallpaperVideo,
                         tone = GlassButtonTone.ACCENT,
                         compact = true,
                         modifier = Modifier.weight(1f)
                     )
-                    if (wallpaperState.hasWallpaper) {
-                        GlassButton(
-                            text = "恢复默认",
-                            onClick = onClearPopupWallpaper,
-                            tone = GlassButtonTone.NEUTRAL,
-                            compact = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
                 }
+
+                if (wallpaperState.hasWallpaper) {
+                    GlassButton(
+                        text = "恢复默认样式",
+                        onClick = onClearPopupWallpaper,
+                        tone = GlassButtonTone.NEUTRAL,
+                        compact = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Text(
+                    text = "视频将自动静音并截取前 8 秒循环播放，自适应弹窗尺寸不拉伸。",
+                    color = CalmColors.TextMuted,
+                    fontSize = 11.5.sp
+                )
 
                 if (wallpaperState.hasWallpaper) {
                     Text(

@@ -1,9 +1,9 @@
 package com.example.calmbuds.model
 
 enum class MainTab(val label: String) {
+    DEVICES("设备"),
     TODAY("今天"),
-    STATS("统计"),
-    DEVICES("设备")
+    STATS("统计")
 }
 
 enum class StatsPeriod(val label: String) {
@@ -100,6 +100,8 @@ data class StatsSnapshot(
     val todayTotalSec: Long = 0L,
     val todayAvgVolumeDb: Float = 0f,
     val todayHourlyMinutes: List<Int> = List(24) { 0 },
+    val weeklyDailySeconds: List<Long> = List(7) { 0L },
+    val todayDayOfWeekIndex: Int = 0,
     val activeSessionStartMs: Long? = null,
     val allDevices: List<TrackedDevice> = emptyList(),
     val mergedDevices: List<TrackedDevice> = emptyList(),

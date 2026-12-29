@@ -2,15 +2,9 @@ package com.example.calmbuds.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -42,13 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -58,7 +45,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -67,6 +53,7 @@ import com.example.calmbuds.model.HeadsetInfo
 import com.example.calmbuds.model.StatsPeriod
 import com.example.calmbuds.model.StatsSnapshot
 import com.example.calmbuds.model.formatSharePercent
+import com.example.calmbuds.ui.components.AuroraEnergyOrbContainer
 import com.example.calmbuds.ui.components.DeviceArtwork
 import com.example.calmbuds.ui.components.DurationHeadline
 import com.example.calmbuds.ui.components.GlassCard
@@ -76,7 +63,6 @@ import com.example.calmbuds.ui.components.performButtonHaptic
 import com.example.calmbuds.ui.theme.CalmColors
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.hypot
 import kotlin.math.sign
 
 @Composable
@@ -92,6 +78,7 @@ fun DevicesTab(
     val devices = stats.devicesSorted
     val cardCount = devices.size + 1 // Extra card for "扫描并配对新耳机"
     var topIndex by remember(cardCount) { mutableIntStateOf(0) }
+    var orbSurgeTrigger by remember { mutableIntStateOf(0) }
     val safeTop = topIndex.coerceIn(0, (cardCount - 1).coerceAtLeast(0))
     var showPeriodMenu by remember { mutableStateOf(false) }
 
@@ -151,14 +138,30 @@ fun DevicesTab(
             }
         }
 
-        // Minimalist Acoustic Ripple / Breathing Concentric Rings Hero (ZERO dense dots!)
-        AcousticRippleDurationHero(
-            totalSeconds = stats.periodTotalSec,
-            subtitle = if (stats.period == StatsPeriod.ALL) "已记录历史总时长" else "「${stats.period.label}」累计总时长",
+        // Interactive Aurora Energy Plasma Orb Hero (matches user's reference video!)
+        AuroraEnergyOrbContainer(
+            surgeTrigger = orbSurgeTrigger,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-        )
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                DurationHeadline(
+                    seconds = stats.periodTotalSec,
+                    numberSize = 38.sp,
+                    unitSize = 16.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = if (stats.period == StatsPeriod.ALL) "已记录历史总时长" else "「${stats.period.label}」累计总时长",
+                    color = CalmColors.TextSecondary,
+                    fontSize = 12.5.sp
+                )
+            }
+        }
 
         // Draggable Physics Card Stack:
         // - Top card tilts proportionally to horizontal drag (never reversed!)
@@ -171,6 +174,7 @@ fun DevicesTab(
             onAdvanceNext = {
                 if (cardCount > 1) {
                     topIndex = (safeTop + 1) % cardCount
+                    orbSurgeTrigger++
                 }
             },
             onDeviceClick = onDeviceClick,
@@ -541,210 +545,6 @@ private fun AddDeviceStackCard(
                 color = CalmColors.TextSecondary,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center
-            )
-        }
-    }
-}
-
-/**
- * Minimalist "Acoustic Ripple / Breathing Concentric Rings" Hero:
- * - Replaces the old dense dot cluster with 3 ultra-fine, low-opacity (8%~25%) concentric
- *   broken-arc rings in cool ice-blue + low-saturation blue-gray.
- * - Staggered ultra-slow counter-rotation + soft breathing scale like faint outward soundwaves.
- * - Strictly guarantees inner ring radius > center text bounding box PLUS overlays a soft
- *   background-matched radial vignette mask so NO arc line ever crosses the center typography!
- */
-@Composable
-private fun AcousticRippleDurationHero(
-    totalSeconds: Long,
-    subtitle: String,
-    modifier: Modifier = Modifier
-) {
-    val palette = CalmColors.palette
-    val isDark = palette.isDark
-
-    // Cool Ice Blue + Misty Slate Blue + Low-Saturation Blue-Gray (strictly 8%~25% opacity)
-    val ring1Color = if (isDark) Color(0xFF64C5FF) else Color(0xFF2596F3)
-    val ring2Color = if (isDark) Color(0xFF7CA6D0) else Color(0xFF5B7FA8)
-    val ring3Color = Color(0xFF6D84A3)
-    val centerMaskBg = if (isDark) palette.bgMid else palette.bgTop
-
-    val transition = rememberInfiniteTransition(label = "acoustic_ripple")
-
-    // Ultra-slow staggered counter-rotations
-    val rot1 by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 44_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "ripple_rot_1"
-    )
-    val rot2 by transition.animateFloat(
-        initialValue = 360f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 62_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "ripple_rot_2"
-    )
-    val rot3 by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 84_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "ripple_rot_3"
-    )
-
-    // Soft staggered breathing scale (like quiet acoustic waves expanding outward)
-    val breath1 by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "ripple_breath_1"
-    )
-    val breath2 by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 6600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "ripple_breath_2"
-    )
-    val breath3 by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 8000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "ripple_breath_3"
-    )
-
-    var textBoxSize by remember { mutableStateOf(IntSize.Zero) }
-
-    Box(
-        modifier = modifier,
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 8.dp)
-        ) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val maxR = (minOf(size.width, size.height) * 0.48f).coerceAtLeast(110.dp.toPx())
-
-            // Ensure inner ring strictly clears the center text bounding box!
-            val measuredTextR = if (textBoxSize.width > 0 && textBoxSize.height > 0) {
-                hypot(textBoxSize.width / 2f, textBoxSize.height / 2f) + 16.dp.toPx()
-            } else {
-                86.dp.toPx()
-            }
-            val safeInnerR = measuredTextR.coerceIn(maxR * 0.62f, maxR * 0.72f)
-            val ringGap = ((maxR - safeInnerR) / 2.15f).coerceAtLeast(15.dp.toPx())
-
-            val r1 = safeInnerR * (0.985f + 0.032f * breath1)
-            val r2 = (safeInnerR + ringGap) * (0.980f + 0.036f * breath2)
-            val r3 = (safeInnerR + ringGap * 2f) * (0.975f + 0.040f * breath3)
-
-            // Helper to draw crisp broken-arc ring with rounded caps
-            fun drawBrokenRing(
-                radius: Float,
-                angleOffsetDeg: Float,
-                strokeDp: Float,
-                color: Color,
-                baseAlpha: Float,
-                arcs: List<Pair<Float, Float>>
-            ) {
-                val tl = Offset(center.x - radius, center.y - radius)
-                val sz = Size(radius * 2f, radius * 2f)
-                val stroke = Stroke(width = strokeDp.dp.toPx(), cap = StrokeCap.Round)
-                rotate(degrees = angleOffsetDeg, pivot = center) {
-                    arcs.forEachIndexed { idx, (start, sweep) ->
-                        val segAlpha = (baseAlpha * if (idx == 0) 1f else 0.68f).coerceIn(0.08f, 0.25f)
-                        drawArc(
-                            color = color.copy(alpha = segAlpha),
-                            startAngle = start,
-                            sweepAngle = sweep,
-                            useCenter = false,
-                            topLeft = tl,
-                            size = sz,
-                            style = stroke
-                        )
-                    }
-                }
-            }
-
-            // Ring 1 (Innermost outer halo): Cool ice-blue, 20%..25% opacity
-            drawBrokenRing(
-                radius = r1,
-                angleOffsetDeg = rot1,
-                strokeDp = 1.25f,
-                color = ring1Color,
-                baseAlpha = (0.19f + 0.06f * breath1).coerceIn(0.08f, 0.25f),
-                arcs = listOf(-82f to 218f, 156f to 100f)
-            )
-
-            // Ring 2 (Middle ripple): Misty ice blue-gray, counter-rotating, 13%..18% opacity
-            drawBrokenRing(
-                radius = r2,
-                angleOffsetDeg = rot2,
-                strokeDp = 1.0f,
-                color = ring2Color,
-                baseAlpha = (0.13f + 0.05f * breath2).coerceIn(0.08f, 0.25f),
-                arcs = listOf(-40f to 188f, 170f to 124f)
-            )
-
-            // Ring 3 (Outer faint wave): Low-saturation blue-gray, 8%..12% opacity
-            drawBrokenRing(
-                radius = r3,
-                angleOffsetDeg = rot3,
-                strokeDp = 0.85f,
-                color = ring3Color,
-                baseAlpha = (0.08f + 0.04f * breath3).coerceIn(0.08f, 0.25f),
-                arcs = listOf(-95f to 120f, 48f to 112f, 186f to 62f)
-            )
-
-            // Center quiet radial vignette mask: keeps the typography zone 100% clean & untouched
-            val maskR = (safeInnerR * 0.96f).coerceAtLeast(1f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0.00f to centerMaskBg.copy(alpha = 0.96f),
-                    0.72f to centerMaskBg.copy(alpha = 0.88f),
-                    1.00f to Color.Transparent,
-                    center = center,
-                    radius = maskR
-                ),
-                radius = maskR,
-                center = center
-            )
-        }
-
-        Column(
-            modifier = Modifier
-                .onSizeChanged { textBoxSize = it }
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            DurationHeadline(
-                seconds = totalSeconds,
-                numberSize = 40.sp,
-                unitSize = 17.sp
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = subtitle,
-                color = CalmColors.TextSecondary,
-                fontSize = 12.5.sp
             )
         }
     }

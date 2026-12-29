@@ -1,13 +1,19 @@
 package com.example.calmbuds.service
 
+import android.Manifest
 import android.animation.ValueAnimator
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
@@ -15,10 +21,12 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.SurfaceTexture
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
+import android.media.MediaPlayer
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -27,6 +35,8 @@ import android.util.Log
 import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
@@ -36,6 +46,8 @@ import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.example.calmbuds.MainActivity
 import com.example.calmbuds.data.HeadsetUsageTracker
 import com.example.calmbuds.model.DeviceIconType
@@ -47,6 +59,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * Displays the Apple-style headset connection popup directly via WindowManager
@@ -63,9 +76,15 @@ object HeadsetPopupWindowManager {
     private var rootView: View? = null
     private var liveUpdateJob: Job? = null
     private var headsetSpinAnimator: ValueAnimator? = null
+    private var videoMediaPlayer: MediaPlayer? = null
+    private var videoSurface: Surface? = null
+    private var videoLoopGuardRunnable: Runnable? = null
     private var lastShownMs: Long = 0L
     private var lastSessionAddress: String? = null
     private var lastSessionTriggerMs: Long = 0L
+
+    private const val FALLBACK_CHANNEL_ID = "calmbuds_connect_alert_v1"
+    private const val FALLBACK_NOTIF_ID = 2048
 
     private var titleTextView: TextView? = null
     private var leftRingView: RingBatteryView? = null
@@ -318,7 +337,6 @@ object HeadsetPopupWindowManager {
             "CalmPopup",
             "show() requested: name=$deviceName addr=$deviceAddress L=$leftBattery R=$rightBattery canOverlay=$canOverlay force=$forceShow"
         )
-        if (!canOverlay) return
 
         mainHandler.post {
             val now = System.currentTimeMillis()
@@ -340,6 +358,11 @@ object HeadsetPopupWindowManager {
                 lastSessionTriggerMs = now
             }
             lastShownMs = now
+
+            if (!canOverlay) {
+                showFallbackConnectNotification(appCtx, deviceName, leftBattery, rightBattery, caseBattery)
+                return@post
+            }
             showOnMainThread(appCtx, deviceName, leftBattery, rightBattery, caseBattery)
         }
     }
@@ -354,7 +377,11 @@ object HeadsetPopupWindowManager {
         removeImmediately()
 
         val overlayCtx = createOverlayContext(appCtx)
-        val wm = overlayCtx.getSystemService(WindowManager::class.java) ?: return
+        val wm = overlayCtx.getSystemService(WindowManager::class.java)
+        if (wm == null) {
+            showFallbackConnectNotification(appCtx, deviceName, leftBattery, rightBattery, caseBattery)
+            return
+        }
         windowManager = wm
 
         val density = overlayCtx.resources.displayMetrics.density
@@ -364,20 +391,22 @@ object HeadsetPopupWindowManager {
             setPadding(dp(16), dp(12), dp(16), dp(22))
         }
 
+        val customVideoFile: File? = PopupWallpaperStore.getVideoFile(appCtx)
         val customWallpaper = PopupWallpaperStore.loadBitmap(appCtx)
         val dimAlpha = PopupWallpaperStore.getDimAlpha(appCtx)
         val cornerRadiusPx = dp(30).toFloat()
-        val isDarkSurface = customWallpaper != null || ThemePreferenceStore.isDarkNow(appCtx)
+        val isDarkSurface = customVideoFile != null || customWallpaper != null || ThemePreferenceStore.isDarkNow(appCtx)
         popupIsDarkSurface = isDarkSurface
 
+        val topScrimColor = Color.argb((dimAlpha * 0.85f * 255).toInt().coerceIn(0, 255), 10, 14, 20)
+        val botScrimColor = Color.argb(((dimAlpha + 0.22f).coerceAtMost(0.92f) * 255).toInt().coerceIn(0, 255), 8, 11, 16)
+
         val cardBg: Drawable = if (customWallpaper != null) {
-            val topScrim = Color.argb((dimAlpha * 0.85f * 255).toInt().coerceIn(0, 255), 10, 14, 20)
-            val botScrim = Color.argb(((dimAlpha + 0.22f).coerceAtMost(0.92f) * 255).toInt().coerceIn(0, 255), 8, 11, 16)
             WallpaperCardDrawable(
                 bitmap = customWallpaper,
                 cornerRadiusPx = cornerRadiusPx,
-                topScrimColor = topScrim,
-                bottomScrimColor = botScrim,
+                topScrimColor = topScrimColor,
+                bottomScrimColor = botScrimColor,
                 strokeWidthPx = dp(1).toFloat(),
                 strokeColor = Color.parseColor("#55DCEBFF")
             )
@@ -405,6 +434,31 @@ object HeadsetPopupWindowManager {
                     outline.setRoundRect(0, 0, view.width, view.height, cornerRadiusPx)
                 }
             }
+        }
+
+        // Optional muted <=8s looping video wallpaper behind foreground card (synced strictly to card size!)
+        var videoTextureView: TextureView? = null
+        var videoScrimView: View? = null
+        if (customVideoFile != null) {
+            val tv = TextureView(overlayCtx).apply {
+                isOpaque = false
+                layoutParams = FrameLayout.LayoutParams(0, 0)
+            }
+            val scrim = View(overlayCtx).apply {
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(topScrimColor, botScrimColor)
+                ).apply {
+                    cornerRadius = cornerRadiusPx
+                    setStroke(dp(1), Color.parseColor("#55DCEBFF"))
+                }
+                layoutParams = FrameLayout.LayoutParams(0, 0)
+            }
+            attachLoopingVideoWallpaper(tv, customVideoFile)
+            cardFrame.addView(tv)
+            cardFrame.addView(scrim)
+            videoTextureView = tv
+            videoScrimView = scrim
         }
 
         val card = LinearLayout(overlayCtx).apply {
@@ -609,6 +663,29 @@ object HeadsetPopupWindowManager {
             )
         )
 
+        if (videoTextureView != null && videoScrimView != null) {
+            val tv = videoTextureView
+            val sv = videoScrimView
+            card.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+                val cw = (right - left).coerceAtLeast(0)
+                val ch = (bottom - top).coerceAtLeast(0)
+                if (cw > 0 && ch > 0) {
+                    val tvLp = tv.layoutParams
+                    if (tvLp.width != cw || tvLp.height != ch) {
+                        tvLp.width = cw
+                        tvLp.height = ch
+                        tv.layoutParams = tvLp
+                    }
+                    val svLp = sv.layoutParams
+                    if (svLp.width != cw || svLp.height != ch) {
+                        svLp.width = cw
+                        svLp.height = ch
+                        sv.layoutParams = svLp
+                    }
+                }
+            }
+        }
+
         container.addView(
             cardFrame,
             FrameLayout.LayoutParams(
@@ -687,10 +764,167 @@ object HeadsetPopupWindowManager {
             }
 
             mainHandler.removeCallbacks(autoDismissRunnable)
-            mainHandler.postDelayed(autoDismissRunnable, 7500L)
+            mainHandler.postDelayed(
+                autoDismissRunnable,
+                if (customVideoFile != null) 9500L else 7500L
+            )
         } else {
             removeImmediately()
+            showFallbackConnectNotification(appCtx, deviceName, leftBattery, rightBattery, caseBattery)
         }
+    }
+
+    private fun attachLoopingVideoWallpaper(textureView: TextureView, videoFile: File) {
+        var videoW = 0
+        var videoH = 0
+        fun applyCenterCrop(viewW: Int, viewH: Int) {
+            if (viewW <= 0 || viewH <= 0 || videoW <= 0 || videoH <= 0) return
+            val viewRatio = viewW.toFloat() / viewH.toFloat()
+            val videoRatio = videoW.toFloat() / videoH.toFloat()
+            val scaleX = if (videoRatio > viewRatio) videoRatio / viewRatio else 1f
+            val scaleY = if (videoRatio < viewRatio) viewRatio / videoRatio else 1f
+            val m = Matrix()
+            m.setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
+            textureView.setTransform(m)
+        }
+
+        textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                releaseVideoPlayerOnly()
+                val surf = Surface(st)
+                videoSurface = surf
+                val mp = MediaPlayer()
+                videoMediaPlayer = mp
+                runCatching {
+                    mp.setDataSource(videoFile.absolutePath)
+                    mp.setSurface(surf)
+                    mp.isLooping = true
+                    mp.setVolume(0f, 0f)
+                    mp.setOnVideoSizeChangedListener { _, vw, vh ->
+                        videoW = vw
+                        videoH = vh
+                        applyCenterCrop(textureView.width, textureView.height)
+                    }
+                    mp.setOnPreparedListener { player ->
+                        videoW = player.videoWidth
+                        videoH = player.videoHeight
+                        applyCenterCrop(textureView.width, textureView.height)
+                        player.start()
+                        val guard = object : Runnable {
+                            override fun run() {
+                                runCatching {
+                                    if (player === videoMediaPlayer &&
+                                        player.isPlaying &&
+                                        player.currentPosition >= PopupWallpaperStore.MAX_VIDEO_DURATION_MS
+                                    ) {
+                                        player.seekTo(0)
+                                    }
+                                    if (player === videoMediaPlayer) {
+                                        mainHandler.postDelayed(this, 180L)
+                                    }
+                                }
+                            }
+                        }
+                        videoLoopGuardRunnable = guard
+                        mainHandler.postDelayed(guard, 180L)
+                    }
+                    mp.prepareAsync()
+                }.onFailure { err ->
+                    Log.w("CalmPopup", "Overlay video wallpaper prepare failed", err)
+                    releaseVideoPlayerOnly()
+                }
+            }
+
+            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
+                applyCenterCrop(width, height)
+            }
+
+            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                releaseVideoPlayerOnly()
+                return true
+            }
+
+            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+        }
+    }
+
+    private fun releaseVideoPlayerOnly() {
+        videoLoopGuardRunnable?.let { mainHandler.removeCallbacks(it) }
+        videoLoopGuardRunnable = null
+        runCatching { videoMediaPlayer?.stop() }
+        runCatching { videoMediaPlayer?.release() }
+        videoMediaPlayer = null
+        runCatching { videoSurface?.release() }
+        videoSurface = null
+    }
+
+    /**
+     * Universal OEM fallback: when overlay permission is missing or blocked by vendor background
+     * popup rules (e.g. Xiaomi HyperOS / vivo OriginOS), post a crisp high-priority heads-up
+     * connection banner so the user still sees instant headset connection & battery on any phone.
+     */
+    private fun showFallbackConnectNotification(
+        appCtx: Context,
+        deviceName: String,
+        leftBattery: Int,
+        rightBattery: Int,
+        caseBattery: Int
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                appCtx,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val nm = appCtx.getSystemService(NotificationManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(
+                FALLBACK_CHANNEL_ID,
+                "耳机连接提醒卡片",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "悬浮窗未开启或被厂商拦截时，自动以顶部横幅提示耳机电量"
+                enableVibration(false)
+                setSound(null, null)
+            }
+            nm.createNotificationChannel(ch)
+        }
+
+        val batteryText = buildString {
+            val hasL = leftBattery in 0..100
+            val hasR = rightBattery in 0..100
+            val hasC = caseBattery in 0..100
+            if (hasL || hasR) {
+                append("左耳 ${if (hasL) "$leftBattery%" else "--"} · 右耳 ${if (hasR) "$rightBattery%" else "--"}")
+                if (hasC) append(" · 充电盒 $caseBattery%")
+            } else {
+                append("已连接 · 轻点打开聆光查看实时电量与音效")
+            }
+        }
+
+        val openIntent = PendingIntent.getActivity(
+            appCtx,
+            2048,
+            Intent(appCtx, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val notif = NotificationCompat.Builder(appCtx, FALLBACK_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_headset)
+            .setContentTitle("🎧 $deviceName 已连接")
+            .setContentText(batteryText)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setTimeoutAfter(8000L)
+            .setContentIntent(openIntent)
+            .build()
+
+        runCatching { nm.notify(FALLBACK_NOTIF_ID, notif) }
     }
 
     private var popupIsDarkSurface: Boolean = true
@@ -744,6 +978,7 @@ object HeadsetPopupWindowManager {
         liveUpdateJob = null
         headsetSpinAnimator?.cancel()
         headsetSpinAnimator = null
+        releaseVideoPlayerOnly()
         rootView?.let { v ->
             runCatching { windowManager?.removeViewImmediate(v) }
         }

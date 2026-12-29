@@ -20,6 +20,7 @@ import com.example.calmbuds.audio.HearingTestUiState
 import com.example.calmbuds.audio.SafeVolumeGuardState
 import com.example.calmbuds.audio.SpatialAudioUiState
 import com.example.calmbuds.audio.TestEar
+import com.example.calmbuds.bluetooth.CompanionPresenceState
 import com.example.calmbuds.data.WeatherUiState
 import com.example.calmbuds.model.AncMode
 import com.example.calmbuds.model.AncUiState
@@ -105,12 +106,15 @@ fun CalmBudsApp(
     onStopCleaner: () -> Unit,
     hasOverlayPermission: Boolean,
     isIgnoringBatteryOpt: Boolean,
+    companionState: CompanionPresenceState,
     connectPopupTrigger: Long,
     onRequestOverlayPermission: () -> Unit,
     onRequestIgnoreBatteryOpt: () -> Unit,
+    onAssociateCompanion: () -> Unit,
     onOpenAppBackgroundSettings: () -> Unit,
     onToggleConnectPopup: (Boolean) -> Unit,
-    onPickPopupWallpaper: () -> Unit,
+    onPickPopupWallpaperImage: () -> Unit,
+    onPickPopupWallpaperVideo: () -> Unit,
     onClearPopupWallpaper: () -> Unit,
     onPopupWallpaperDimChange: (Float) -> Unit,
     onToggleWearReminder: (Boolean) -> Unit,
@@ -182,6 +186,7 @@ fun CalmBudsApp(
                                     wearReminderState = wearReminderState,
                                     hasOverlayPermission = hasOverlayPermission,
                                     isIgnoringBatteryOpt = isIgnoringBatteryOpt,
+                                    companionState = companionState,
                                     liveDb = liveDb,
                                     isAudioPlaying = isAudioPlaying,
                                     onRefreshWeather = onRefreshWeather,
@@ -190,6 +195,7 @@ fun CalmBudsApp(
                                     onRequestBluetoothPermission = onRequestBluetoothPermission,
                                     onRequestOverlayPermission = onRequestOverlayPermission,
                                     onRequestIgnoreBatteryOpt = onRequestIgnoreBatteryOpt,
+                                    onAssociateCompanion = onAssociateCompanion,
                                     onOpenAppBackgroundSettings = onOpenAppBackgroundSettings,
                                     onRefreshHeadset = onRefreshHeadset,
                                     onOpenPairing = { showPairing = true },
@@ -286,12 +292,15 @@ fun CalmBudsApp(
                         themeMode = themeMode,
                         hasOverlayPermission = hasOverlayPermission,
                         isIgnoringBatteryOpt = isIgnoringBatteryOpt,
+                        companionState = companionState,
                         onSelectThemeMode = onSelectThemeMode,
                         onRequestOverlayPermission = onRequestOverlayPermission,
                         onRequestIgnoreBatteryOpt = onRequestIgnoreBatteryOpt,
+                        onAssociateCompanion = onAssociateCompanion,
                         onOpenAppBackgroundSettings = onOpenAppBackgroundSettings,
                         onToggleConnectPopup = onToggleConnectPopup,
-                        onPickPopupWallpaper = onPickPopupWallpaper,
+                        onPickPopupWallpaperImage = onPickPopupWallpaperImage,
+                        onPickPopupWallpaperVideo = onPickPopupWallpaperVideo,
                         onClearPopupWallpaper = onClearPopupWallpaper,
                         onPopupWallpaperDimChange = onPopupWallpaperDimChange,
                         onToggleOnlyWhenPlaying = onToggleOnlyWhenPlaying,

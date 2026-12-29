@@ -12,9 +12,13 @@ import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import android.util.Log
+import androidx.core.content.ContextCompat
+import com.example.calmbuds.audio.HeadsetLocationStore
 import com.example.calmbuds.audio.SafeVolumeGuard
+import com.example.calmbuds.data.HeadsetStatsRepository
+import com.example.calmbuds.data.HeadsetUsageTracker
+import com.example.calmbuds.service.HeadsetPopupListenerService
 import com.example.calmbuds.service.HeadsetPopupWindowManager
 
 /**
@@ -37,8 +41,23 @@ class HeadsetConnectReceiver : BroadcastReceiver() {
         val appCtx = context.applicationContext
         Log.i("CalmPopup", "HeadsetConnectReceiver onReceive action=$action")
 
-        if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
-            CompanionPresenceManager.ensureObservingAll(appCtx)
+        if (action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_LOCKED_BOOT_COMPLETED ||
+            action == ACTION_QUICKBOOT_POWERON ||
+            action == ACTION_HTC_QUICKBOOT_POWERON ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED
+        ) {
+            armBackgroundListeners(appCtx)
+            return
+        }
+
+        if (action == BluetoothAdapter.ACTION_STATE_CHANGED) {
+            val btState = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+            if (btState == BluetoothAdapter.STATE_ON) {
+                armBackgroundListeners(appCtx)
+            } else if (btState == BluetoothAdapter.STATE_OFF || btState == BluetoothAdapter.STATE_TURNING_OFF) {
+                HeadsetPopupWindowManager.onHeadsetDisconnected(null)
+            }
             return
         }
 
@@ -53,10 +72,12 @@ class HeadsetConnectReceiver : BroadcastReceiver() {
 
         if (action == BluetoothDevice.ACTION_ACL_DISCONNECTED) {
             HeadsetPopupWindowManager.onHeadsetDisconnected(address)
+            HeadsetLocationStore.captureSnapshotNow(appCtx, address ?: "default_headset")
             return
         }
 
         val name = runCatching { device.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: "蓝牙耳机"
+        val knownTracked = HeadsetStatsRepository.getInstance(appCtx).hasTrackedDevice(address)
 
         val decision: ConnectDecision = when (action) {
             BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED,
@@ -80,7 +101,7 @@ class HeadsetConnectReceiver : BroadcastReceiver() {
                     HeadsetPopupWindowManager.onHeadsetDisconnected(address)
                     ConnectDecision.IGNORE
                 } else if (state == BluetoothAdapter.STATE_CONNECTED && prev != BluetoothAdapter.STATE_CONNECTED) {
-                    if (BluetoothAudioClassifier.isAudioHeadsetImmediate(device)) {
+                    if (knownTracked || BluetoothAudioClassifier.isAudioHeadsetImmediate(device)) {
                         ConnectDecision.IMMEDIATE
                     } else if (BluetoothAudioClassifier.isAmbiguousNeedsAudioCheck(device)) {
                         ConnectDecision.DELAYED_AUDIO_CHECK
@@ -94,7 +115,7 @@ class HeadsetConnectReceiver : BroadcastReceiver() {
             ACTION_A2DP_ACTIVE_DEVICE_CHANGED,
             ACTION_HEADSET_ACTIVE_DEVICE_CHANGED -> ConnectDecision.IMMEDIATE
             BluetoothDevice.ACTION_ACL_CONNECTED -> {
-                if (BluetoothAudioClassifier.isAudioHeadsetImmediate(device)) {
+                if (knownTracked || BluetoothAudioClassifier.isAudioHeadsetImmediate(device)) {
                     ConnectDecision.IMMEDIATE
                 } else if (BluetoothAudioClassifier.isAmbiguousNeedsAudioCheck(device)) {
                     ConnectDecision.DELAYED_AUDIO_CHECK
@@ -107,13 +128,14 @@ class HeadsetConnectReceiver : BroadcastReceiver() {
 
         if (decision == ConnectDecision.IGNORE) return
 
-        // Keep receiver process alive briefly via goAsync() so cold-started background processes
-        // are not frozen before WindowManager draws the overlay or delayed Audio HAL checks finish.
+        // Keep cold-started receiver process alive via goAsync() safely inside Android's 10s limit
+        // so the floating overlay / video wallpaper finishes rendering before process freeze.
         val pendingResult = goAsync()
+        val receiveStartMs = System.currentTimeMillis()
 
         if (decision == ConnectDecision.IMMEDIATE) {
             triggerConnectActions(appCtx, device, name, address, action)
-            mainHandler.postDelayed({ runCatching { pendingResult.finish() } }, 2800L)
+            mainHandler.postDelayed({ runCatching { pendingResult.finish() } }, 6500L)
         } else {
             // Ambiguous BluetoothClass (e.g. UNCATEGORIZED on some TWS chips): verify via Audio HAL
             var fired = false
@@ -127,12 +149,26 @@ class HeadsetConnectReceiver : BroadcastReceiver() {
                     triggerConnectActions(appCtx, device, name, address, "${action}_$tag")
                 }
             }
-            mainHandler.postDelayed({ checkAudioHal("T700") }, 700L)
-            mainHandler.postDelayed({ checkAudioHal("T1600") }, 1600L)
+            mainHandler.postDelayed({ checkAudioHal("T650") }, 650L)
+            mainHandler.postDelayed({ checkAudioHal("T1500") }, 1500L)
             mainHandler.postDelayed({
-                checkAudioHal("T2600")
-                runCatching { pendingResult.finish() }
-            }, 2600L)
+                checkAudioHal("T2500")
+                val elapsed = System.currentTimeMillis() - receiveStartMs
+                val remain = if (fired) (7500L - elapsed).coerceIn(1200L, 4500L) else 100L
+                mainHandler.postDelayed({ runCatching { pendingResult.finish() } }, remain)
+            }, 2500L)
+        }
+    }
+
+    private fun armBackgroundListeners(appCtx: Context) {
+        CompanionPresenceManager.ensureObservingAll(appCtx)
+        runCatching { HeadsetUsageTracker.getInstance(appCtx).start() }
+        val prefs = appCtx.getSharedPreferences("calmbuds_prefs", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("connect_popup_enabled", true) && !HeadsetPopupListenerService.isRunning.value) {
+            val svc = Intent(appCtx, HeadsetPopupListenerService::class.java).apply {
+                action = HeadsetPopupListenerService.ACTION_START
+            }
+            runCatching { ContextCompat.startForegroundService(appCtx, svc) }
         }
     }
 
@@ -145,16 +181,18 @@ class HeadsetConnectReceiver : BroadcastReceiver() {
     ) {
         // Always enforce staggered ear-safe volume cap on headset connect (even if popup is off)
         SafeVolumeGuard.enforceOnConnect(appCtx, "RECEIVER_$source")
+        runCatching { HeadsetUsageTracker.getInstance(appCtx).start() }
+        HeadsetLocationStore.captureSnapshotNow(appCtx, address ?: name)
 
         val prefs = appCtx.getSharedPreferences("calmbuds_prefs", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("connect_popup_enabled", true)) return
-        if (!Settings.canDrawOverlays(appCtx)) return
 
         val (metaL, metaR, metaC) = readSplitMetadata(device)
         val fallbackBat = readBatterySafe(device)
         val leftBat = if (metaL in 0..100) metaL else fallbackBat
         val rightBat = if (metaR in 0..100) metaR else fallbackBat
 
+        // Shows floating 3D/video desktop popup if overlay allowed, or high-priority heads-up card fallback
         HeadsetPopupWindowManager.show(
             context = appCtx,
             deviceName = name,
@@ -163,6 +201,14 @@ class HeadsetConnectReceiver : BroadcastReceiver() {
             caseBattery = metaC,
             deviceAddress = address
         )
+
+        // Safely attempt to keep lightweight listener alive when system exemption allows
+        if (!HeadsetPopupListenerService.isRunning.value) {
+            val svc = Intent(appCtx, HeadsetPopupListenerService::class.java).apply {
+                action = HeadsetPopupListenerService.ACTION_START
+            }
+            runCatching { ContextCompat.startForegroundService(appCtx, svc) }
+        }
     }
 
     private fun readBatterySafe(device: BluetoothDevice): Int {
@@ -200,5 +246,9 @@ class HeadsetConnectReceiver : BroadcastReceiver() {
             "android.bluetooth.a2dp.profile.action.ACTIVE_DEVICE_CHANGED"
         private const val ACTION_HEADSET_ACTIVE_DEVICE_CHANGED =
             "android.bluetooth.headset.profile.action.ACTIVE_DEVICE_CHANGED"
+        private const val ACTION_QUICKBOOT_POWERON =
+            "android.intent.action.QUICKBOOT_POWERON"
+        private const val ACTION_HTC_QUICKBOOT_POWERON =
+            "com.htc.intent.action.QUICKBOOT_POWERON"
     }
 }

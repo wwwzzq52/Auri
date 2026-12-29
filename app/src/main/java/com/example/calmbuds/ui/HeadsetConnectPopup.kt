@@ -1,5 +1,12 @@
 package com.example.calmbuds.ui
 
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
+import android.view.Surface
+import android.view.TextureView
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -27,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -47,10 +55,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.calmbuds.model.HeadsetInfo
 import com.example.calmbuds.model.guessDeviceIconType
+import com.example.calmbuds.service.PopupWallpaperMediaType
 import com.example.calmbuds.service.PopupWallpaperStore
 import com.example.calmbuds.ui.components.GlassButton
 import com.example.calmbuds.ui.components.GlassButtonTone
@@ -58,10 +68,11 @@ import com.example.calmbuds.ui.components.GlassCard
 import com.example.calmbuds.ui.components.Headset3DRenderer
 import com.example.calmbuds.ui.components.ProvideLiquidLight
 import com.example.calmbuds.ui.theme.CalmColors
+import java.io.File
 
 /**
- * In-app Apple AirPods-style connect popup modal (also used for 1-tap preview even before
- * system overlay permission is granted).
+ * In-app Apple AirPods-style connect popup modal supporting both still image and max-8s looping
+ * video wallpapers alongside the volumetric 3D rotating headset renderer.
  */
 @Composable
 fun HeadsetConnectPopupDialog(
@@ -144,6 +155,15 @@ fun HeadsetConnectPopupDialog(
                     val wpBitmap = remember(wpState.hasWallpaper, wpState.version) {
                         if (wpState.hasWallpaper) PopupWallpaperStore.loadBitmap(context)?.asImageBitmap() else null
                     }
+                    val wpVideoFile = remember(wpState.hasWallpaper, wpState.mediaType, wpState.version) {
+                        if (wpState.hasWallpaper && wpState.mediaType == PopupWallpaperMediaType.VIDEO) {
+                            PopupWallpaperStore.getVideoFile(context)
+                        } else {
+                            null
+                        }
+                    }
+
+                    // Instant image or video first-frame fallback
                     if (wpBitmap != null) {
                         Image(
                             bitmap = wpBitmap,
@@ -151,6 +171,15 @@ fun HeadsetConnectPopupDialog(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.matchParentSize()
                         )
+                    }
+                    // Muted center-cropped looping video wallpaper (capped strictly at <= 8 seconds!)
+                    if (wpVideoFile != null) {
+                        PopupVideoBackdrop(
+                            videoFile = wpVideoFile,
+                            modifier = Modifier.matchParentSize()
+                        )
+                    }
+                    if (wpBitmap != null || wpVideoFile != null) {
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
@@ -171,7 +200,8 @@ fun HeadsetConnectPopupDialog(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        val titleColor = if (wpBitmap != null) Color(0xFFF5F2EC) else CalmColors.TextPrimary
+                        val hasCustomBg = wpBitmap != null || wpVideoFile != null
+                        val titleColor = if (hasCustomBg) Color(0xFFF5F2EC) else CalmColors.TextPrimary
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -201,8 +231,7 @@ fun HeadsetConnectPopupDialog(
                             )
                         }
 
-                        // Real volumetric 3D turntable headset (supports finger drag-to-spin too!)
-                        val isDarkSurface = wpBitmap != null || CalmColors.isDark
+                        val isDarkSurface = hasCustomBg || CalmColors.isDark
                         val iconType = remember(headset.deviceName) { guessDeviceIconType(headset.deviceName.orEmpty()) }
                         val renderer = remember(iconType, isDarkSurface) { Headset3DRenderer(iconType, isDarkSurface) }
                         var dragYawOffset by remember { mutableFloatStateOf(0f) }
@@ -266,4 +295,96 @@ fun HeadsetConnectPopupDialog(
             }
         }
     }
+}
+
+@Composable
+private fun PopupVideoBackdrop(
+    videoFile: File,
+    modifier: Modifier = Modifier
+) {
+    val handler = remember { Handler(Looper.getMainLooper()) }
+    var mediaPlayerRef: MediaPlayer? = remember { null }
+    var surfaceRef: Surface? = remember { null }
+    var loopGuard: Runnable? = remember { null }
+
+    fun releasePlayer() {
+        loopGuard?.let { handler.removeCallbacks(it) }
+        loopGuard = null
+        runCatching { mediaPlayerRef?.stop() }
+        runCatching { mediaPlayerRef?.release() }
+        mediaPlayerRef = null
+        runCatching { surfaceRef?.release() }
+        surfaceRef = null
+    }
+
+    DisposableEffect(videoFile.absolutePath) {
+        onDispose { releasePlayer() }
+    }
+
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            TextureView(ctx).apply {
+                isOpaque = false
+                var videoW = 0
+                var videoH = 0
+                fun applyCenterCrop(viewW: Int, viewH: Int) {
+                    if (viewW <= 0 || viewH <= 0 || videoW <= 0 || videoH <= 0) return
+                    val viewRatio = viewW.toFloat() / viewH.toFloat()
+                    val videoRatio = videoW.toFloat() / videoH.toFloat()
+                    val scaleX = if (videoRatio > viewRatio) videoRatio / viewRatio else 1f
+                    val scaleY = if (videoRatio < viewRatio) viewRatio / videoRatio else 1f
+                    val m = Matrix()
+                    m.setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
+                    setTransform(m)
+                }
+                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                        releasePlayer()
+                        val surf = Surface(st)
+                        surfaceRef = surf
+                        val mp = MediaPlayer()
+                        mediaPlayerRef = mp
+                        runCatching {
+                            mp.setDataSource(videoFile.absolutePath)
+                            mp.setSurface(surf)
+                            mp.isLooping = true
+                            mp.setVolume(0f, 0f)
+                            mp.setOnVideoSizeChangedListener { _, vw, vh ->
+                                videoW = vw; videoH = vh
+                                applyCenterCrop(this@apply.width, this@apply.height)
+                            }
+                            mp.setOnPreparedListener { player ->
+                                videoW = player.videoWidth
+                                videoH = player.videoHeight
+                                applyCenterCrop(this@apply.width, this@apply.height)
+                                player.start()
+                                val guard = object : Runnable {
+                                    override fun run() {
+                                        runCatching {
+                                            if (player.isPlaying && player.currentPosition >= PopupWallpaperStore.MAX_VIDEO_DURATION_MS) {
+                                                player.seekTo(0)
+                                            }
+                                            handler.postDelayed(this, 180L)
+                                        }
+                                    }
+                                }
+                                loopGuard = guard
+                                handler.postDelayed(guard, 180L)
+                            }
+                            mp.prepareAsync()
+                        }
+                    }
+                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
+                        applyCenterCrop(width, height)
+                    }
+                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                        releasePlayer()
+                        return true
+                    }
+                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                }
+            }
+        }
+    )
 }

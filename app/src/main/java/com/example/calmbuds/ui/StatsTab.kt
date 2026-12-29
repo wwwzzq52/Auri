@@ -2,6 +2,7 @@ package com.example.calmbuds.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,16 +24,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -103,6 +114,15 @@ fun StatsTab(
             }
         }
 
+        // Weekly Wearing Duration Smooth Bezier Line Chart (exact match to user's reference image!)
+        item {
+            WeeklyWearDurationLineCard(
+                weeklyDailySeconds = stats.weeklyDailySeconds,
+                todayDowIdx = stats.todayDayOfWeekIndex,
+                onViewWeekDetails = { onSelectPeriod(StatsPeriod.WEEK) }
+            )
+        }
+
         // Apple Health style section heading
         item {
             Text(
@@ -114,7 +134,7 @@ fun StatsTab(
             )
         }
 
-        // 2x2 Apple Health Personal Records Grid with colored category badges
+        // 2x2 Personal Records Grid with ONE unified accent icon palette
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
@@ -132,10 +152,10 @@ fun StatsTab(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
-                                IosSquircleBadge(backgroundColor = CalmColors.WarnAmber, size = 24.dp) {
-                                    SunIcon(Color.White, size = 13.dp)
+                                IosSquircleBadge(backgroundColor = CalmColors.AccentSoft, size = 24.dp) {
+                                    SunIcon(CalmColors.AccentBlue, size = 13.dp)
                                 }
-                                Text("单日佩戴最长", color = CalmColors.WarnAmber, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                Text("单日佩戴最长", color = CalmColors.TextSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                             DurationHeadline(
                                 seconds = records.longestDaySec,
@@ -161,10 +181,10 @@ fun StatsTab(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
-                                IosSquircleBadge(backgroundColor = CalmColors.AccentBlue, size = 24.dp) {
-                                    ClockIcon(Color.White, size = 13.dp)
+                                IosSquircleBadge(backgroundColor = CalmColors.AccentSoft, size = 24.dp) {
+                                    ClockIcon(CalmColors.AccentBlue, size = 13.dp)
                                 }
-                                Text("单次佩戴最长", color = CalmColors.AccentBlue, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                Text("单次佩戴最长", color = CalmColors.TextSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                             DurationHeadline(
                                 seconds = records.longestSessionSec,
@@ -196,10 +216,10 @@ fun StatsTab(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
-                                IosSquircleBadge(backgroundColor = CalmColors.SafeGreen, size = 24.dp) {
-                                    CalendarIcon(Color.White, size = 13.dp)
+                                IosSquircleBadge(backgroundColor = CalmColors.AccentSoft, size = 24.dp) {
+                                    CalendarIcon(CalmColors.AccentBlue, size = 13.dp)
                                 }
-                                Text("连续记录最长", color = CalmColors.SafeGreen, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                Text("连续记录最长", color = CalmColors.TextSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                             Row(verticalAlignment = Alignment.Bottom) {
                                 Text(
@@ -236,10 +256,10 @@ fun StatsTab(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
-                                IosSquircleBadge(backgroundColor = CalmColors.Indigo, size = 24.dp) {
-                                    CalendarIcon(Color.White, size = 13.dp)
+                                IosSquircleBadge(backgroundColor = CalmColors.AccentSoft, size = 24.dp) {
+                                    CalendarIcon(CalmColors.AccentBlue, size = 13.dp)
                                 }
-                                Text("单月佩戴最长", color = CalmColors.Indigo, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                Text("单月佩戴最长", color = CalmColors.TextSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                             DurationHeadline(
                                 seconds = records.longestMonthSec,
@@ -268,7 +288,7 @@ fun StatsTab(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    CardBadgeHeader("戴的最久的耳机", icon = { HeadphoneMiniIcon(CalmColors.TextPrimary) })
+                    CardBadgeHeader("戴的最久的耳机", icon = { HeadphoneMiniIcon(CalmColors.AccentBlue) })
                     if (mostUsed != null) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -327,7 +347,7 @@ fun StatsTab(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    CardBadgeHeader("累计佩戴时长", icon = { ClockIcon(CalmColors.TextPrimary) })
+                    CardBadgeHeader("累计佩戴时长", icon = { ClockIcon(CalmColors.AccentBlue) })
                     DurationHeadline(
                         seconds = stats.periodTotalSec,
                         numberSize = 38.sp,
@@ -406,7 +426,7 @@ fun StatsTab(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    CardBadgeHeader("耳机使用情况", icon = { HeadphoneMiniIcon(CalmColors.TextPrimary) })
+                    CardBadgeHeader("耳机使用情况", icon = { HeadphoneMiniIcon(CalmColors.AccentBlue) })
                     if (stats.deviceRanking.isEmpty()) {
                         Text("暂无设备记录", color = CalmColors.TextSecondary, fontSize = 13.sp)
                     } else {
@@ -584,7 +604,7 @@ private fun VolumeTrendCard(
         ) {
             CardBadgeHeader(
                 title = "音量趋势",
-                icon = { WaveformIcon(CalmColors.TextPrimary) },
+                icon = { WaveformIcon(CalmColors.AccentBlue) },
                 trailing = {
                     activePoint?.let {
                         Text(it.label, color = CalmColors.AccentBlue, fontSize = 12.sp)
@@ -687,6 +707,321 @@ private fun VolumeTrendCard(
                 modifier = Modifier.fillMaxWidth(),
                 textAlign = TextAlign.Center
             )
+        }
+    }
+}
+
+/**
+ * "本周佩戴时长" smooth cubic Bezier curve card faithfully recreating the user's reference design:
+ * - Header: "本周佩戴时长" (left) + "查看详情 →" (right, expands 7-day breakdown & switches to Week)
+ * - Left vertical blue accent pill + "佩戴时长" + bold "X.X小时" for the selected day
+ * - Left Y-axis: top max hours, rotated "佩戴时长", bottom "0小时"
+ * - Smooth Bezier curve split into vivid blue (up to selected day) + pale blue (after selected day)
+ * - Crisp vertical hairline + white-ringed blue dot + floating bold day label ("周一".."周日")
+ * - Bottom X-axis: "周一" · "day" · "周日"
+ */
+@Composable
+private fun WeeklyWearDurationLineCard(
+    weeklyDailySeconds: List<Long>,
+    todayDowIdx: Int,
+    onViewWeekDetails: () -> Unit
+) {
+    val dayNames = remember { listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日") }
+    val hours = remember(weeklyDailySeconds) {
+        (0..6).map { idx -> (weeklyDailySeconds.getOrElse(idx) { 0L } / 3600f) }
+    }
+    val defaultDay = remember(hours, todayDowIdx) {
+        hours.indexOfLast { it > 0.01f }.takeIf { it >= 0 } ?: todayDowIdx.coerceIn(0, 6)
+    }
+    var selectedIdx by remember(defaultDay) { mutableIntStateOf(defaultDay) }
+    var showDetailList by remember { mutableStateOf(false) }
+
+    val safeSel = selectedIdx.coerceIn(0, 6)
+    val selectedHours = hours[safeSel]
+    val rawMax = hours.maxOrNull() ?: 0f
+    // Auto ceiling slightly above weekly peak (minimum 1.0小时 so 0-data weeks still scale cleanly)
+    val ceilingHours = if (rawMax <= 0.1f) {
+        2.0f
+    } else {
+        ((rawMax * 1.15f * 10f).toInt() / 10f).coerceAtLeast(rawMax + 0.2f).coerceAtLeast(1.0f)
+    }
+
+    val lineBlue = CalmColors.AccentBlue
+    val lineFutureBlue = lineBlue.copy(alpha = 0.36f)
+    val gridColor = CalmColors.Divider
+    val hairlineColor = CalmColors.TextSecondary.copy(alpha = 0.65f)
+    val haloColor = CalmColors.CardSurface
+    val labelTextColor = CalmColors.TextPrimary
+
+    val labelPaint = remember(labelTextColor) {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = labelTextColor.toArgb()
+            textAlign = android.graphics.Paint.Align.CENTER
+            isFakeBoldText = true
+        }
+    }
+
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Top Header Row: 本周佩戴时长 | 查看详情 →
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "本周佩戴时长",
+                    color = CalmColors.TextPrimary,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (showDetailList) "收起详情" else "查看详情 →",
+                    color = CalmColors.TextSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            showDetailList = !showDetailList
+                            onViewWeekDetails()
+                        }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
+
+            // Left blue vertical pill + 佩戴时长 + X.X小时
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.5.dp)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(lineBlue)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "佩戴时长",
+                        color = CalmColors.TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "${"%.1f".format(selectedHours)}小时",
+                        color = CalmColors.TextPrimary,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
+                    )
+                }
+            }
+
+            // Chart body: Left Y-axis + Smooth Dual-Tone Cubic Bezier Curve
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(196.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Y-axis column: Top ceiling | rotated "佩戴时长" | Bottom "0小时"
+                Column(
+                    modifier = Modifier
+                        .width(44.dp)
+                        .fillMaxHeight()
+                        .padding(top = 26.dp, bottom = 6.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(
+                        text = "${"%.1f".format(ceilingHours)}小时",
+                        color = CalmColors.TextSecondary,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        Text(
+                            text = "佩戴时长",
+                            color = CalmColors.TextMuted,
+                            fontSize = 10.sp,
+                            modifier = Modifier.rotate(-90f),
+                            maxLines = 1
+                        )
+                    }
+                    Text(
+                        text = "0小时",
+                        color = CalmColors.TextSecondary,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                // Interactive Bezier Curve Canvas
+                Canvas(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .pointerInput(hours) {
+                            detectTapGestures { offset ->
+                                val padX = 12.dp.toPx()
+                                val plotW = (size.width - padX * 2).coerceAtLeast(1f)
+                                val idx = (((offset.x - padX) / plotW) * 6f).roundToInt().coerceIn(0, 6)
+                                selectedIdx = idx
+                            }
+                        }
+                        .pointerInput(hours) {
+                            detectHorizontalDragGestures { change, _ ->
+                                change.consume()
+                                val padX = 12.dp.toPx()
+                                val plotW = (size.width - padX * 2).coerceAtLeast(1f)
+                                val idx = (((change.position.x - padX) / plotW) * 6f).roundToInt().coerceIn(0, 6)
+                                selectedIdx = idx
+                            }
+                        }
+                ) {
+                    val topPad = 34.dp.toPx()
+                    val bottomPad = 10.dp.toPx()
+                    val padX = 12.dp.toPx()
+                    val plotW = (size.width - padX * 2).coerceAtLeast(1f)
+                    val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                    val baseY = topPad + plotH
+
+                    // Faint horizontal grid lines
+                    for (r in 0..3) {
+                        val gy = topPad + plotH * (r / 3f)
+                        drawLine(
+                            color = gridColor.copy(alpha = 0.55f),
+                            start = Offset(padX, gy),
+                            end = Offset(padX + plotW, gy),
+                            strokeWidth = 0.7.dp.toPx()
+                        )
+                    }
+
+                    // Compute 7 data point coordinates
+                    val pts = (0..6).map { i ->
+                        val x = padX + plotW * (i / 6f)
+                        val norm = (hours[i] / ceilingHours).coerceIn(0f, 1f)
+                        val y = baseY - plotH * norm
+                        Offset(x, y)
+                    }
+
+                    // Build smooth Catmull-Rom -> Cubic Bezier curve clamped within [topPad, baseY]
+                    val curvePath = Path().apply {
+                        moveTo(pts[0].x, pts[0].y)
+                        for (i in 0 until 6) {
+                            val p0 = pts[(i - 1).coerceAtLeast(0)]
+                            val p1 = pts[i]
+                            val p2 = pts[i + 1]
+                            val p3 = pts[(i + 2).coerceAtMost(6)]
+                            val c1x = p1.x + (p2.x - p0.x) / 6f
+                            val c1y = (p1.y + (p2.y - p0.y) / 6f).coerceIn(topPad, baseY)
+                            val c2x = p2.x - (p3.x - p1.x) / 6f
+                            val c2y = (p2.y - (p3.y - p1.y) / 6f).coerceIn(topPad, baseY)
+                            cubicTo(c1x, c1y, c2x, c2y, p2.x, p2.y)
+                        }
+                    }
+
+                    val selPt = pts[safeSel]
+
+                    // Vertical indicator hairline running from above the point to the bottom axis
+                    val lineTopY = (selPt.y - 16.dp.toPx()).coerceAtLeast(22.dp.toPx())
+                    drawLine(
+                        color = hairlineColor,
+                        start = Offset(selPt.x, lineTopY),
+                        end = Offset(selPt.x, baseY),
+                        strokeWidth = 1.15.dp.toPx()
+                    )
+
+                    // Left portion of curve (<= selected day): vivid blue
+                    clipRect(left = 0f, top = 0f, right = selPt.x, bottom = size.height) {
+                        drawPath(
+                            path = curvePath,
+                            color = lineBlue,
+                            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+                    // Right portion of curve (> selected day): soft pale translucent blue
+                    clipRect(left = selPt.x, top = 0f, right = size.width, bottom = size.height) {
+                        drawPath(
+                            path = curvePath,
+                            color = lineFutureBlue,
+                            style = Stroke(width = 2.3.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+
+                    // White-ringed solid blue dot on selected day
+                    drawCircle(color = haloColor, radius = 6.2.dp.toPx(), center = selPt)
+                    drawCircle(color = lineBlue, radius = 4.2.dp.toPx(), center = selPt)
+
+                    // Bold floating weekday label ("周六") cleanly above the indicator line
+                    drawIntoCanvas { canvas ->
+                        labelPaint.textSize = 13.5.sp.toPx()
+                        val clampedLabelX = selPt.x.coerceIn(padX + 16.dp.toPx(), size.width - padX - 16.dp.toPx())
+                        val labelY = (lineTopY - 6.dp.toPx()).coerceAtLeast(14.dp.toPx())
+                        canvas.nativeCanvas.drawText(dayNames[safeSel], clampedLabelX, labelY, labelPaint)
+                    }
+                }
+            }
+
+            // Bottom X-axis labels: 周一 · day · 周日
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 54.dp, end = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("周一", color = CalmColors.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                Text("day", color = CalmColors.TextMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                Text("周日", color = CalmColors.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+            }
+
+            // Expandable 7-day breakdown when user taps "查看详情 →"
+            if (showDetailList) {
+                IosInsetDivider(indentStart = 0.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    dayNames.forEachIndexed { idx, name ->
+                        val h = hours[idx]
+                        val isSel = idx == safeSel
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSel) CalmColors.AccentSoft else Color.Transparent)
+                                .clickable { selectedIdx = idx }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (idx == todayDowIdx) "$name（今天）" else name,
+                                color = if (isSel) CalmColors.AccentBlue else CalmColors.TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                            Text(
+                                text = if (h > 0.01f) "${"%.1f".format(h)} 小时" else "未佩戴",
+                                color = if (h > 0.01f) CalmColors.TextPrimary else CalmColors.TextMuted,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

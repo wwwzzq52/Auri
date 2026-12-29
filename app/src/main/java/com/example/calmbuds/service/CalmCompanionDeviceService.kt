@@ -10,7 +10,6 @@ import android.companion.DevicePresenceEvent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.provider.Settings
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
@@ -103,7 +102,7 @@ class CalmCompanionDeviceService : CompanionDeviceService() {
         val prefs = appCtx.getSharedPreferences("calmbuds_prefs", Context.MODE_PRIVATE)
         val popupEnabled = prefs.getBoolean("connect_popup_enabled", true)
 
-        if (popupEnabled && Settings.canDrawOverlays(appCtx)) {
+        if (popupEnabled) {
             val device = resolveBluetoothDevice(address)
             val realName = runCatching { device?.name }.getOrNull()?.takeIf { it.isNotBlank() }
                 ?: fallbackName?.takeIf { it.isNotBlank() }

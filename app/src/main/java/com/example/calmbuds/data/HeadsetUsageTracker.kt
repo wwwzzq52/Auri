@@ -2,7 +2,6 @@ package com.example.calmbuds.data
 
 import android.content.Context
 import android.media.AudioManager
-import android.provider.Settings
 import com.example.calmbuds.audio.HeadsetLocationStore
 import com.example.calmbuds.audio.SafeVolumeGuard
 import com.example.calmbuds.audio.SafeVolumeGuardState
@@ -76,16 +75,14 @@ class HeadsetUsageTracker private constructor(context: Context) {
             val prefs = appContext.getSharedPreferences("calmbuds_prefs", Context.MODE_PRIVATE)
             if (prefs.getBoolean("connect_popup_enabled", true)) {
                 _connectPopupTrigger.value = System.currentTimeMillis()
-                if (Settings.canDrawOverlays(appContext)) {
-                    HeadsetPopupWindowManager.show(
-                        context = appContext,
-                        deviceName = name,
-                        leftBattery = bat ?: -1,
-                        rightBattery = bat ?: -1,
-                        caseBattery = -1,
-                        deviceAddress = addr
-                    )
-                }
+                HeadsetPopupWindowManager.show(
+                    context = appContext,
+                    deviceName = name,
+                    leftBattery = bat ?: -1,
+                    rightBattery = bat ?: -1,
+                    caseBattery = -1,
+                    deviceAddress = addr
+                )
             }
             ensureTickLoopRunning()
         }
@@ -161,16 +158,14 @@ class HeadsetUsageTracker private constructor(context: Context) {
         val prefs = appContext.getSharedPreferences("calmbuds_prefs", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("connect_popup_enabled", true)) return
         _connectPopupTrigger.value = System.currentTimeMillis()
-        if (Settings.canDrawOverlays(appContext)) {
-            HeadsetPopupWindowManager.show(
-                context = appContext,
-                deviceName = info.deviceName ?: "蓝牙耳机",
-                leftBattery = info.displayLeftBattery ?: -1,
-                rightBattery = info.displayRightBattery ?: -1,
-                caseBattery = info.caseBatteryPercent ?: -1,
-                deviceAddress = info.deviceAddress
-            )
-        }
+        HeadsetPopupWindowManager.show(
+            context = appContext,
+            deviceName = info.deviceName ?: "蓝牙耳机",
+            leftBattery = info.displayLeftBattery ?: -1,
+            rightBattery = info.displayRightBattery ?: -1,
+            caseBattery = info.caseBatteryPercent ?: -1,
+            deviceAddress = info.deviceAddress
+        )
     }
 
     fun refreshHeadset() {

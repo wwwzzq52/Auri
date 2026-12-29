@@ -129,12 +129,7 @@ fun AcousticCleanerSheet(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    val accent = CalmColors.AccentBlue
-                    val modeTint = if (cleanerState.mode == AcousticCleanMode.WATER_EJECT) {
-                        accent
-                    } else {
-                        CalmColors.SafeGreen
-                    }
+                    val modeTint = CalmColors.AccentBlue
 
                     Box(
                         modifier = Modifier.size(196.dp),

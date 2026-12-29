@@ -19,6 +19,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +34,7 @@ import com.example.calmbuds.audio.HearingTestEngine
 import com.example.calmbuds.audio.SpatialAudioController
 import com.example.calmbuds.bluetooth.CompanionPresenceManager
 import com.example.calmbuds.bluetooth.HeadsetPairingManager
+import com.example.calmbuds.bluetooth.OemAutoStartHelper
 import com.example.calmbuds.data.HeadsetUsageTracker
 import com.example.calmbuds.data.WeatherRepository
 import com.example.calmbuds.service.HeadsetPopupListenerService
@@ -100,13 +102,48 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val wallpaperPickerLauncher = registerForActivityResult(
+    private val imageWallpaperPickerLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri != null) {
             Thread {
-                PopupWallpaperStore.saveFromUri(applicationContext, uri)
+                val ok = PopupWallpaperStore.saveImageFromUri(applicationContext, uri)
+                mainHandler.post {
+                    Toast.makeText(
+                        this,
+                        if (ok) "已设置图片弹窗壁纸" else "图片加载失败，请重试",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             }.start()
+        }
+    }
+
+    private val videoWallpaperPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            Toast.makeText(this, "正在处理视频（自动截取前 8 秒）…", Toast.LENGTH_SHORT).show()
+            Thread {
+                val ok = PopupWallpaperStore.saveVideoFromUri(applicationContext, uri)
+                mainHandler.post {
+                    Toast.makeText(
+                        this,
+                        if (ok) "已设置动态视频壁纸（最长8秒静音循环）" else "视频读取失败，请换一个 MP4 视频",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }.start()
+        }
+    }
+
+    private val companionAssociateLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) {
+        CompanionPresenceManager.ensureObservingAll(applicationContext)
+        val count = CompanionPresenceManager.state.value.associatedAddresses.size
+        if (count > 0) {
+            Toast.makeText(this, "已开启系统级开盒唤醒（共绑定 $count 台耳机）", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -171,6 +208,7 @@ class MainActivity : ComponentActivity() {
             val findState by findController.uiState.collectAsState()
             val cleanerState by cleanerController.uiState.collectAsState()
             val connectPopupTrigger by usageTracker.connectPopupTrigger.collectAsState()
+            val companionState by CompanionPresenceManager.state.collectAsState()
             val statsSnapshot by repo.statsSnapshot.collectAsState()
             val devicesSnapshot by repo.devicesSnapshot.collectAsState()
 
@@ -264,20 +302,26 @@ class MainActivity : ComponentActivity() {
                 onStopCleaner = cleanerController::stop,
                 hasOverlayPermission = hasOverlayPermissionState.value,
                 isIgnoringBatteryOpt = isIgnoringBatteryOptState.value,
+                companionState = companionState,
                 connectPopupTrigger = connectPopupTrigger,
                 onRequestOverlayPermission = ::openOverlayPermissionSettings,
                 onRequestIgnoreBatteryOpt = ::requestIgnoreBatteryOptimizations,
+                onAssociateCompanion = ::requestAssociateCompanion,
                 onOpenAppBackgroundSettings = ::openAppBackgroundSettings,
                 onToggleConnectPopup = { enabled ->
                     repo.setConnectPopupEnabled(enabled)
                     if (enabled) {
+                        requestNotificationPermissionIfNeeded()
                         ensurePopupListenerRunning()
                     } else {
                         stopPopupListener()
                     }
                 },
-                onPickPopupWallpaper = {
-                    runCatching { wallpaperPickerLauncher.launch("image/*") }
+                onPickPopupWallpaperImage = {
+                    runCatching { imageWallpaperPickerLauncher.launch("image/*") }
+                },
+                onPickPopupWallpaperVideo = {
+                    runCatching { videoWallpaperPickerLauncher.launch("video/*") }
                 },
                 onClearPopupWallpaper = {
                     PopupWallpaperStore.clear(applicationContext)
@@ -365,13 +409,29 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openAppBackgroundSettings() {
-        val intent = Intent(
-            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            Uri.parse("package:$packageName")
+        OemAutoStartHelper.openOemBackgroundSettings(this)
+    }
+
+    private fun requestAssociateCompanion() {
+        val cur = usageTracker.headsetInfo.value
+        val targetAddr = cur.deviceAddress.takeIf { cur.isConnected }
+        CompanionPresenceManager.requestAssociateHeadset(
+            context = this,
+            deviceAddress = targetAddr,
+            onIntentSender = { sender ->
+                runCatching {
+                    companionAssociateLauncher.launch(IntentSenderRequest.Builder(sender).build())
+                }.onFailure {
+                    Toast.makeText(this, "无法弹出系统授权框，请先在系统蓝牙中连接耳机", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onAssociatedImmediate = {
+                Toast.makeText(this, "已开启系统级开盒唤醒，不打开软件也可弹窗", Toast.LENGTH_SHORT).show()
+            },
+            onError = { msg ->
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
         )
-        runCatching { startActivity(intent) }.onFailure {
-            runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
-        }
     }
 
     private fun ensurePopupListenerRunning() {

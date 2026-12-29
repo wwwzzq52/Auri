@@ -83,8 +83,8 @@ fun AppleEqualizerCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(11.dp)
                 ) {
-                    IosSquircleBadge(backgroundColor = CalmColors.AccentBlue, size = 32.dp) {
-                        EqualizerBarsIcon(tint = Color.White, size = 17.dp)
+                    IosSquircleBadge(backgroundColor = CalmColors.AccentSoft, size = 32.dp) {
+                        EqualizerBarsIcon(tint = CalmColors.AccentBlue, size = 17.dp)
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
@@ -141,8 +141,8 @@ fun AppleEqualizerCard(
                 IosInsetGroupedRow(
                     title = "个性听感与声道平衡",
                     subtitle = if (hearActive) "已开启专属优化 · ${eqState.hearingProfile.strengthPercent}%" else "左右耳独立听感测试与平衡",
-                    badgeColor = CalmColors.Cyan,
-                    badgeIcon = { WaveformIcon(tint = Color.White, size = 16.dp) },
+                    badgeColor = CalmColors.AccentSoft,
+                    badgeIcon = { WaveformIcon(tint = CalmColors.AccentBlue, size = 16.dp) },
                     onClick = onOpenHearingTest
                 ) {
                     Row(
@@ -167,8 +167,8 @@ fun AppleEqualizerCard(
                 IosInsetGroupedRow(
                     title = "全局空间音效",
                     subtitle = if (spatialOn) "当前模式：${eqState.spatialMode.label}" else "影院氛围 / 音乐厅声场增强",
-                    badgeColor = CalmColors.Indigo,
-                    badgeIcon = { SpatialWavesIcon(tint = Color.White, size = 16.dp) },
+                    badgeColor = CalmColors.AccentSoft,
+                    badgeIcon = { SpatialWavesIcon(tint = CalmColors.AccentBlue, size = 16.dp) },
                     onClick = onOpenSpatialAudio
                 ) {
                     Row(

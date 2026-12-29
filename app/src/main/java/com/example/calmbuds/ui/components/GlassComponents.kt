@@ -1739,7 +1739,7 @@ fun FloatingBottomNavBar(
         label = "nav_dock_press_y"
     )
 
-    val itemWidthDp = 92.dp
+    val itemWidthDp = 76.dp
     val hPadDp = 8.dp
     val vPadDp = 6.dp
     val capsuleShape = RoundedCornerShape(50)
@@ -1871,12 +1871,12 @@ fun FloatingBottomNavBar(
                 }
                 .padding(horizontal = hPadDp, vertical = vPadDp)
         ) {
-            // Single clean soft active highlight pill (no heavy double-bordered inner box in Dark Mode!)
+            // Single clean soft active highlight pill (icons-only sleek iOS 26 capsule!)
             Box(
                 modifier = Modifier
                     .offset(x = itemWidthDp * animatedLensIndex)
                     .width(itemWidthDp)
-                    .height(50.dp)
+                    .height(46.dp)
                     .graphicsLayer {
                         scaleX = lensScaleX
                         scaleY = lensScaleY
@@ -1903,32 +1903,25 @@ fun FloatingBottomNavBar(
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 tabs.forEachIndexed { idx, tab ->
-                    // Selected: deep black filled icon + crisp black label (Image 2); Unselected: dark gray outline + gray label
+                    // Clean icons-only floating iOS 26 capsule tab bar (no text labels!)
                     val focus = (1f - abs(animatedLensIndex - idx.toFloat())).coerceIn(0f, 1f)
                     val tint = lerp(palette.navInactiveTint, palette.navActiveTint, focus)
-                    val iconScale = 1f + 0.06f * focus
-                    Column(
+                    val iconScale = 1f + 0.09f * focus
+                    Box(
                         modifier = Modifier
                             .width(itemWidthDp)
-                            .height(50.dp)
+                            .height(46.dp)
                             .graphicsLayer {
                                 scaleX = iconScale
                                 scaleY = iconScale
                             },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+                        contentAlignment = Alignment.Center
                     ) {
                         when (tab) {
-                            MainTab.TODAY -> TodayGridIcon(tint = tint, size = 21.dp, filledProgress = focus)
-                            MainTab.STATS -> StatsBarsIcon(tint = tint, size = 21.dp, filledProgress = focus)
-                            MainTab.DEVICES -> DevicesEarbudsIcon(tint = tint, size = 21.dp, filledProgress = focus)
+                            MainTab.DEVICES -> DevicesEarbudsIcon(tint = tint, size = 24.dp, filledProgress = focus)
+                            MainTab.TODAY -> TodayGridIcon(tint = tint, size = 23.dp, filledProgress = focus)
+                            MainTab.STATS -> StatsBarsIcon(tint = tint, size = 24.dp, filledProgress = focus)
                         }
-                        Text(
-                            text = tab.label,
-                            color = tint,
-                            fontSize = 10.5.sp,
-                            fontWeight = if (focus > 0.5f) FontWeight.Bold else FontWeight.Medium
-                        )
                     }
                 }
             }

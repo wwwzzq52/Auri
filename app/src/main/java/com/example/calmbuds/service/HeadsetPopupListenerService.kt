@@ -49,6 +49,17 @@ class HeadsetPopupListenerService : Service() {
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep system-level companion observation and usage tracking alive when swiped from Recents
+        val prefs = applicationContext.getSharedPreferences("calmbuds_prefs", MODE_PRIVATE)
+        if (prefs.getBoolean("connect_popup_enabled", true)) {
+            CompanionPresenceManager.ensureObservingAll(applicationContext)
+            HeadsetUsageTracker.getInstance(applicationContext).start()
+            Log.i("CalmPopup", "onTaskRemoved: kept companion presence & popup guard armed")
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         _isRunning.value = false
         super.onDestroy()
