@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -83,7 +82,11 @@ import com.example.calmbuds.ui.components.GlassCircleButton
 import com.example.calmbuds.ui.components.GlassSlidingSegmentedControl
 import com.example.calmbuds.ui.components.GlassToggleSwitch
 import com.example.calmbuds.ui.components.HeadphoneMiniIcon
-import com.example.calmbuds.ui.components.SlidersIcon
+import com.example.calmbuds.ui.components.IosInsetDivider
+import com.example.calmbuds.ui.components.IosInsetGroupedRow
+import com.example.calmbuds.ui.components.IosSquircleBadge
+import com.example.calmbuds.ui.components.SettingsGearIcon
+import com.example.calmbuds.ui.components.ShieldCheckIcon
 import com.example.calmbuds.ui.components.SunIcon
 import com.example.calmbuds.ui.components.TopLeftWeatherHeader
 import com.example.calmbuds.ui.components.WaveformIcon
@@ -159,7 +162,7 @@ fun TodayTab(
                     onRefresh = onRefreshWeather
                 )
                 GlassCircleButton(onClick = onOpenSettings, size = 40.dp) {
-                    SlidersIcon(tint = CalmColors.palette.circleBtnIcon, size = 19.dp)
+                    SettingsGearIcon(tint = CalmColors.palette.circleBtnIcon, size = 19.dp)
                 }
             }
         }
@@ -245,54 +248,75 @@ fun TodayTab(
             }
         }
 
-        // Clean headset status card
+        // Apple AirPods Settings style Hero Headset Card (concentric 26.dp outer radius)
         item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(26.dp)
+            ) {
                 Column(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    CardBadgeHeader(
-                        title = "我的耳机",
-                        icon = { HeadphoneMiniIcon(tint = CalmColors.AccentBlue) },
-                        trailing = {
-                            val (statusText, statusColor) = when {
-                                !headset.hasPermission -> "未授权" to CalmColors.WarnAmber
-                                !headset.isBluetoothEnabled -> "蓝牙关闭" to CalmColors.TextMuted
-                                headset.isConnected -> "已连接" to CalmColors.SafeGreen
-                                else -> "未连接" to CalmColors.TextSecondary
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
+                            IosSquircleBadge(backgroundColor = CalmColors.AccentBlue, size = 28.dp) {
+                                HeadphoneMiniIcon(tint = Color.White, size = 15.dp)
                             }
+                            Text(
+                                text = "我的耳机",
+                                color = CalmColors.TextPrimary,
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        val (statusText, statusColor) = when {
+                            !headset.hasPermission -> "未授权" to CalmColors.WarnAmber
+                            !headset.isBluetoothEnabled -> "蓝牙关闭" to CalmColors.TextMuted
+                            headset.isConnected -> "已连接" to CalmColors.SafeGreen
+                            else -> "未连接" to CalmColors.TextSecondary
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(statusColor.copy(alpha = 0.13f))
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(statusColor)
-                                    )
-                                    Text(statusText, color = statusColor, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                }
-                                if (headset.hasPermission) {
-                                    Text(
-                                        text = "刷新",
-                                        color = CalmColors.AccentBlue,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable(onClick = onRefreshHeadset)
-                                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                                    )
-                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(statusColor)
+                                )
+                                Text(statusText, color = statusColor, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            if (headset.hasPermission) {
+                                Text(
+                                    text = "刷新",
+                                    color = CalmColors.AccentBlue,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(onClick = onRefreshHeadset)
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
                             }
                         }
-                    )
+                    }
 
                     if (!headset.hasPermission) {
                         Text("授予蓝牙连接权限以显示耳机状态与电量", color = CalmColors.TextSecondary, fontSize = 13.sp)
@@ -392,7 +416,7 @@ fun TodayTab(
             }
         }
 
-        // Today summary 2-column metrics
+        // Apple Health style 2-column summary cards
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -401,21 +425,32 @@ fun TodayTab(
                 GlassCard(modifier = Modifier.weight(1f)) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        CardBadgeHeader(
-                            title = "今日佩戴",
-                            icon = { SunIcon(tint = CalmColors.AccentBlue) }
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            IosSquircleBadge(backgroundColor = CalmColors.AccentBlue, size = 24.dp) {
+                                SunIcon(tint = Color.White, size = 13.dp)
+                            }
+                            Text(
+                                text = "今日佩戴",
+                                color = CalmColors.AccentBlue,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                         DurationHeadline(
                             seconds = stats.todayTotalSec,
                             numberSize = 26.sp,
                             unitSize = 13.sp
                         )
                         Text(
-                            text = if (stats.activeSessionStartMs != null) "正在累计" else "今日累计时长",
+                            text = if (stats.activeSessionStartMs != null) "● 正在累计" else "今日累计时长",
                             color = if (stats.activeSessionStartMs != null) CalmColors.SafeGreen else CalmColors.TextSecondary,
-                            fontSize = 11.sp
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
@@ -423,20 +458,32 @@ fun TodayTab(
                 GlassCard(modifier = Modifier.weight(1f)) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        CardBadgeHeader(
-                            title = "今日音量",
-                            icon = { WaveformIcon(tint = CalmColors.AccentBlue) }
-                        )
                         val displayDb = if (stats.todayAvgVolumeDb > 0f) stats.todayAvgVolumeDb else liveDb
                         val isHigh = displayDb >= stats.safeDbThreshold
+                        val metricColor = if (isHigh) CalmColors.WarnAmber else CalmColors.SafeGreen
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            IosSquircleBadge(backgroundColor = metricColor, size = 24.dp) {
+                                WaveformIcon(tint = Color.White, size = 13.dp)
+                            }
+                            Text(
+                                text = "今日音量",
+                                color = metricColor,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                         Row(verticalAlignment = Alignment.Bottom) {
                             Text(
                                 text = if (displayDb > 0f) "${displayDb.toInt()}" else "--",
                                 color = if (isHigh) CalmColors.WarnAmber else CalmColors.TextPrimary,
                                 fontSize = 26.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Bold,
+                                style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
                             )
                             Text(
                                 text = " dB",
@@ -448,11 +495,12 @@ fun TodayTab(
                         Text(
                             text = when {
                                 displayDb <= 0f -> "连接后自动统计"
-                                isHigh -> "音量偏高"
-                                else -> "听力安全范围"
+                                isHigh -> "● 音量偏高"
+                                else -> "● 听力安全范围"
                             },
-                            color = if (isHigh) CalmColors.WarnAmber else CalmColors.SafeGreen,
-                            fontSize = 11.sp
+                            color = if (displayDb <= 0f) CalmColors.TextSecondary else metricColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
@@ -533,42 +581,36 @@ private fun HearingCareCard(
     val is60m = wearState.thresholdSec == 60L * 60L
     val isCustomActive = showCustomInput || (!is30m && !is60m)
 
-    GlassCard(modifier = Modifier.fillMaxWidth()) {
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp)
+    ) {
         Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            CardBadgeHeader(
-                title = "护耳保护",
-                icon = { ClockIcon(tint = if (wearState.isOverLimit) CalmColors.WarnAmber else CalmColors.AccentBlue) }
-            )
-
-            // 1. Safe Volume Hard Cap
-            DarkToggleRow(
-                label = "安全音量上限",
-                checked = safeVolumeState.enabled,
-                onCheckedChange = onToggleSafeVolume
-            )
-            if (safeVolumeState.enabled) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "上限 ${safeVolumeState.capPercent}%",
-                        color = CalmColors.TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+            // 1. Apple Settings Inset-Grouped Row: Safe Volume Hard Cap
+            IosInsetGroupedRow(
+                title = "安全音量上限",
+                subtitle = if (safeVolumeState.enabled) {
                     if (safeVolumeState.isBluetoothRouted) {
-                        Text(
-                            text = "当前音量 ${safeVolumeState.currentVolumePercent}%",
-                            color = CalmColors.SafeGreen,
-                            fontSize = 12.sp
-                        )
+                        "已限制 ≤ ${safeVolumeState.capPercent}% · 当前 ${safeVolumeState.currentVolumePercent}%"
+                    } else {
+                        "蓝牙连接瞬间自动压低至 ≤ ${safeVolumeState.capPercent}%"
                     }
-                }
+                } else {
+                    "开启后防止耳机连接提示音或误触炸耳"
+                },
+                badgeColor = CalmColors.SafeGreen,
+                badgeIcon = { ShieldCheckIcon(tint = Color.White, size = 16.dp) }
+            ) {
+                GlassToggleSwitch(
+                    checked = safeVolumeState.enabled,
+                    onCheckedChange = onToggleSafeVolume
+                )
+            }
+
+            if (safeVolumeState.enabled) {
                 Slider(
                     value = safeVolumeState.capPercent.toFloat(),
                     onValueChange = {
@@ -588,32 +630,35 @@ private fun HearingCareCard(
                 )
             }
 
-            HorizontalDivider(color = CalmColors.Divider)
+            IosInsetDivider(indentStart = 42.dp)
 
-            // 2. Prolonged Wearing Reminder (30分钟 / 60分钟 / 自定义 秒·分钟·小时)
-            DarkToggleRow(
-                label = "长时间佩戴提醒",
-                checked = wearState.enabled,
-                onCheckedChange = onToggleWearReminder
-            )
+            // 2. Apple Settings Inset-Grouped Row: Prolonged Wearing Reminder
+            IosInsetGroupedRow(
+                title = "久戴护耳提醒",
+                subtitle = if (wearState.enabled) {
+                    if (wearState.isConnected) {
+                        "本次已佩戴 ${formatWearElapsed(wearState.continuousWearSec)} / ${WearDurationReminder.formatDurationHuman(wearState.thresholdSec)}"
+                    } else {
+                        "连续佩戴满 ${WearDurationReminder.formatDurationHuman(wearState.thresholdSec)} 提醒休息"
+                    }
+                } else {
+                    "自定义时长定时提醒摘下耳机休息"
+                },
+                badgeColor = CalmColors.WarnAmber,
+                badgeIcon = { ClockIcon(tint = Color.White, size = 16.dp) }
+            ) {
+                GlassToggleSwitch(
+                    checked = wearState.enabled,
+                    onCheckedChange = onToggleWearReminder
+                )
+            }
 
             if (wearState.enabled) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (wearState.isConnected) {
-                            "本次已佩戴 ${formatWearElapsed(wearState.continuousWearSec)}"
-                        } else {
-                            "连续佩戴满 ${WearDurationReminder.formatDurationHuman(wearState.thresholdSec)} 提醒"
-                        },
-                        color = if (wearState.isOverLimit) CalmColors.WarnAmber else CalmColors.TextPrimary,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    if (wearState.isConnected && wearState.continuousWearSec > 0L) {
+                if (wearState.isConnected && wearState.continuousWearSec > 0L) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
                         Text(
                             text = "重新计时",
                             color = CalmColors.AccentBlue,
@@ -788,25 +833,25 @@ private fun BatteryPod(
         percent <= 20 -> CalmColors.WarnAmber
         else -> CalmColors.SafeGreen
     }
-    GlassCard(
-        modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
-        alphaTop = 0.80f,
-        alphaBottom = 0.88f
+    val podBg = if (CalmColors.isDark) Color(0xFF1D222E) else Color(0xFFF2F2F7)
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(podBg)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 12.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Box(
-                modifier = Modifier.size(46.dp),
+                modifier = Modifier.size(44.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val strokeW = 4.dp.toPx()
+                    val strokeW = 3.8.dp.toPx()
                     val inset = strokeW / 2f
                     val arcSize = Size(size.width - strokeW, size.height - strokeW)
                     drawArc(
@@ -834,15 +879,16 @@ private fun BatteryPod(
                 Text(
                     text = badge,
                     color = CalmColors.TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
             Text(
                 text = percent?.let { "$it%" } ?: "--",
                 color = if (percent == null) CalmColors.TextMuted else CalmColors.TextPrimary,
                 fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.Bold,
+                style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
             )
             Text(
                 text = label,

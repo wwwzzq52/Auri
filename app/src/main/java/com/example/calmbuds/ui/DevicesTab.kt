@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -11,7 +12,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -42,6 +43,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -51,6 +58,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -62,15 +70,14 @@ import com.example.calmbuds.model.formatSharePercent
 import com.example.calmbuds.ui.components.DeviceArtwork
 import com.example.calmbuds.ui.components.DurationHeadline
 import com.example.calmbuds.ui.components.GlassCard
+import com.example.calmbuds.ui.components.IosTopCapsuleButton
 import com.example.calmbuds.ui.components.PlusIcon
 import com.example.calmbuds.ui.components.performButtonHaptic
 import com.example.calmbuds.ui.theme.CalmColors
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sign
-import kotlin.math.sin
-import kotlin.random.Random
 
 @Composable
 fun DevicesTab(
@@ -96,38 +103,29 @@ fun DevicesTab(
             .padding(bottom = 96.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Top bar: 排序与合并 | 设备 | 总共 ▾
+        // Apple iOS 26 Floating Top Bar: Capsule Left | Bold Title | Capsule Period Picker Right
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 14.dp)
+                .padding(horizontal = 18.dp, vertical = 12.dp)
         ) {
-            Text(
+            IosTopCapsuleButton(
                 text = "排序与合并",
-                color = CalmColors.TextPrimary.copy(alpha = 0.90f),
-                fontSize = 14.sp,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onOpenSortAndMerge)
-                    .padding(vertical = 4.dp, horizontal = 2.dp)
+                onClick = onOpenSortAndMerge,
+                modifier = Modifier.align(Alignment.CenterStart)
             )
             Text(
                 text = "设备",
                 color = CalmColors.TextPrimary,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.3).sp,
                 modifier = Modifier.align(Alignment.Center)
             )
             Box(modifier = Modifier.align(Alignment.CenterEnd)) {
-                Text(
+                IosTopCapsuleButton(
                     text = "${stats.period.label} ▾",
-                    color = CalmColors.TextPrimary.copy(alpha = 0.92f),
-                    fontSize = 14.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { showPeriodMenu = true }
-                        .padding(vertical = 4.dp, horizontal = 4.dp)
+                    onClick = { showPeriodMenu = true }
                 )
                 DropdownMenu(
                     expanded = showPeriodMenu,
@@ -139,7 +137,8 @@ fun DevicesTab(
                             text = {
                                 Text(
                                     text = period.label,
-                                    color = if (period == stats.period) CalmColors.AccentBlue else CalmColors.TextPrimary
+                                    color = if (period == stats.period) CalmColors.AccentBlue else CalmColors.TextPrimary,
+                                    fontWeight = if (period == stats.period) FontWeight.SemiBold else FontWeight.Normal
                                 )
                             },
                             onClick = {
@@ -152,8 +151,8 @@ fun DevicesTab(
             }
         }
 
-        // Starfield particle ring hero
-        StarfieldDurationHero(
+        // Minimalist Acoustic Ripple / Breathing Concentric Rings Hero (ZERO dense dots!)
+        AcousticRippleDurationHero(
             totalSeconds = stats.periodTotalSec,
             subtitle = if (stats.period == StatsPeriod.ALL) "已记录历史总时长" else "「${stats.period.label}」累计总时长",
             modifier = Modifier
@@ -162,10 +161,9 @@ fun DevicesTab(
         )
 
         // Draggable Physics Card Stack:
-        // - Top card tilts proportionally to horizontal drag
-        // - Flick velocity or displacement past threshold flings card off-screen
+        // - Top card tilts proportionally to horizontal drag (never reversed!)
+        // - Flick velocity or displacement past threshold flings card along drag direction
         // - Next card underneath smoothly scales from 0.95 -> 1.00 into place
-        // - Below threshold springs cleanly back to center
         DraggableDeviceCardStack(
             devices = devices,
             headset = headset,
@@ -180,25 +178,36 @@ fun DevicesTab(
             onAddDeviceClick = onAddDeviceClick,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(302.dp)
-                .padding(horizontal = 32.dp)
+                .height(298.dp)
+                .padding(horizontal = 30.dp)
         )
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Stack indicator dots
+        // Apple iOS elongated active capsule page indicator
         Row(
             horizontalArrangement = Arrangement.spacedBy(7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            repeat(cardCount.coerceAtMost(10)) { idx ->
-                val active = idx == safeTop % cardCount.coerceAtMost(10)
+            val dotTotal = cardCount.coerceAtMost(10)
+            repeat(dotTotal) { idx ->
+                val active = idx == safeTop % dotTotal
+                val dotW by animateDpAsState(
+                    targetValue = if (active) 18.dp else 6.dp,
+                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 480f),
+                    label = "dot_w"
+                )
                 Box(
                     modifier = Modifier
-                        .size(if (active) 7.5.dp else 5.5.dp)
+                        .width(dotW)
+                        .height(6.dp)
                         .clip(CircleShape)
                         .background(
-                            if (active) CalmColors.AccentBlue else CalmColors.TextMuted.copy(alpha = 0.45f)
+                            if (active) {
+                                if (CalmColors.isDark) CalmColors.IceBlue else CalmColors.AccentBlue
+                            } else {
+                                CalmColors.TextMuted.copy(alpha = 0.42f)
+                            }
                         )
                 )
             }
@@ -209,7 +218,7 @@ fun DevicesTab(
         Text(
             text = if (cardCount > 1) "左右拖拽甩卡切换 · 轻点查看 · 长按管理" else "轻点查看记录 · 长按卡片管理设备",
             color = CalmColors.TextMuted,
-            fontSize = 12.sp
+            fontSize = 11.5.sp
         )
         Spacer(modifier = Modifier.height(8.dp))
     }
@@ -235,7 +244,6 @@ private fun DraggableDeviceCardStack(
     val offsetX = remember { Animatable(0f) }
     var isFlingingOut by remember { mutableStateOf(false) }
 
-    // Continuous 0..1 promotion progress drives smooth 0.95 -> 1.00 scale on next card underneath!
     val dragProgress = (abs(offsetX.value) / (stackWidthPx * 0.42f).coerceAtLeast(1f)).coerceIn(0f, 1f)
     val visibleDepths = minOf(3, cardCount)
 
@@ -243,7 +251,6 @@ private fun DraggableDeviceCardStack(
         modifier = modifier.onSizeChanged { stackWidthPx = it.width.toFloat().coerceAtLeast(1f) },
         contentAlignment = Alignment.TopCenter
     ) {
-        // Draw back-to-front so depth 0 sits cleanly on top
         for (depth in (visibleDepths - 1) downTo 0) {
             val itemIdx = (topIndex + depth) % cardCount
             key(itemIdx, depth) {
@@ -257,18 +264,17 @@ private fun DraggableDeviceCardStack(
                     1 -> 12f * (1f - dragProgress)
                     else -> 22f - 10f * dragProgress
                 }
-                // Fanned tilted multi-device card deck look at rest, smoothly straightening on swipe!
                 val restTiltDeg = when {
                     cardCount <= 1 -> 0f
                     depth == 0 -> 0f
-                    depth == 1 -> 5.8f * (1f - dragProgress)
-                    else -> -5.8f * (1f - dragProgress) + 5.8f * dragProgress
+                    depth == 1 -> 5.6f * (1f - dragProgress)
+                    else -> -5.6f * (1f - dragProgress) + 5.6f * dragProgress
                 }
                 val restPeekXDp = when {
                     cardCount <= 1 -> 0f
                     depth == 0 -> 0f
-                    depth == 1 -> 15f * (1f - dragProgress)
-                    else -> -15f * (1f - dragProgress) + 15f * dragProgress
+                    depth == 1 -> 14f * (1f - dragProgress)
+                    else -> -14f * (1f - dragProgress) + 14f * dragProgress
                 }
                 val alphaVal = when (depth) {
                     0 -> 1f
@@ -303,7 +309,6 @@ private fun DraggableDeviceCardStack(
 
                                 if (shouldFlyOut) {
                                     isFlingingOut = true
-                                    // Always follow the true finger / drag direction (never reversed!)
                                     val dir = when {
                                         abs(curX) > 24f -> sign(curX)
                                         abs(vx) > 50f -> sign(vx)
@@ -320,7 +325,6 @@ private fun DraggableDeviceCardStack(
                                         isFlingingOut = false
                                     }
                                 } else {
-                                    // Snap back elastically to origin when below threshold
                                     scope.launch {
                                         offsetX.animateTo(
                                             targetValue = 0f,
@@ -352,10 +356,8 @@ private fun DraggableDeviceCardStack(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(276.dp)
+                        .height(274.dp)
                         .zIndex((visibleDepths - depth).toFloat())
-                        // CRITICAL: attach drag pointerInput BEFORE graphicsLayer translation/rotation
-                        // so coordinates & velocity stay in stationary parent space and NEVER invert!
                         .then(dragMod)
                         .graphicsLayer {
                             if (depth == 0) {
@@ -410,8 +412,8 @@ private fun DeviceStackCardContent(
     GlassCard(
         modifier = Modifier.fillMaxSize(),
         shape = RoundedCornerShape(28.dp),
-        alphaTop = 0.78f,
-        alphaBottom = 0.88f,
+        alphaTop = 0.90f,
+        alphaBottom = 0.96f,
         onClick = if (interactive) onClick else null,
         onLongClick = if (interactive) onLongClick else null
     ) {
@@ -429,20 +431,25 @@ private fun DeviceStackCardContent(
                 Text(
                     text = stat.device.displayName,
                     color = CalmColors.TextPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 if (isConnected) {
                     Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(CalmColors.SafeGreen.copy(alpha = 0.14f))
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(7.dp)
+                                .size(6.dp)
                                 .clip(CircleShape)
                                 .background(CalmColors.SafeGreen)
                         )
@@ -460,8 +467,8 @@ private fun DeviceStackCardContent(
                         Text(
                             text = badgeText,
                             color = CalmColors.SafeGreen,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
@@ -473,7 +480,7 @@ private fun DeviceStackCardContent(
                     .weight(1f),
                 contentAlignment = Alignment.Center
             ) {
-                DeviceArtwork(type = stat.device.iconType, size = 114.dp)
+                DeviceArtwork(type = stat.device.iconType, size = 112.dp)
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -501,8 +508,8 @@ private fun AddDeviceStackCard(
     GlassCard(
         modifier = Modifier.fillMaxSize(),
         shape = RoundedCornerShape(28.dp),
-        alphaTop = 0.64f,
-        alphaBottom = 0.74f,
+        alphaTop = 0.80f,
+        alphaBottom = 0.88f,
         onClick = if (interactive) onClick else null
     ) {
         Column(
@@ -514,21 +521,21 @@ private fun AddDeviceStackCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(66.dp)
+                    .size(64.dp)
                     .clip(CircleShape)
                     .background(CalmColors.AccentSoft),
                 contentAlignment = Alignment.Center
             ) {
-                PlusIcon(tint = CalmColors.AccentBlue, size = 30.dp)
+                PlusIcon(tint = CalmColors.AccentBlue, size = 28.dp)
             }
             Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = "扫描并配对新耳机",
                 color = CalmColors.TextPrimary,
                 fontSize = 16.sp,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.SemiBold
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(5.dp))
             Text(
                 text = "支持任意标准蓝牙耳机",
                 color = CalmColors.TextSecondary,
@@ -539,87 +546,205 @@ private fun AddDeviceStackCard(
     }
 }
 
-private data class StarDot(
-    val angleRad: Float,
-    val radiusFraction: Float,
-    val sizeDp: Float,
-    val alpha: Float,
-    val twinklePhase: Float
-)
-
+/**
+ * Minimalist "Acoustic Ripple / Breathing Concentric Rings" Hero:
+ * - Replaces the old dense dot cluster with 3 ultra-fine, low-opacity (8%~25%) concentric
+ *   broken-arc rings in cool ice-blue + low-saturation blue-gray.
+ * - Staggered ultra-slow counter-rotation + soft breathing scale like faint outward soundwaves.
+ * - Strictly guarantees inner ring radius > center text bounding box PLUS overlays a soft
+ *   background-matched radial vignette mask so NO arc line ever crosses the center typography!
+ */
 @Composable
-private fun StarfieldDurationHero(
+private fun AcousticRippleDurationHero(
     totalSeconds: Long,
     subtitle: String,
     modifier: Modifier = Modifier
 ) {
-    val stars = remember {
-        val rng = Random(1234)
-        List(210) { i ->
-            val angle = rng.nextFloat() * (Math.PI.toFloat() * 2f)
-            val radius = if (i < 165) {
-                0.38f + rng.nextFloat() * 0.58f
-            } else {
-                0.15f + rng.nextFloat() * 0.90f
-            }
-            StarDot(
-                angleRad = angle,
-                radiusFraction = radius,
-                sizeDp = 0.8f + rng.nextFloat() * 1.9f,
-                alpha = 0.25f + rng.nextFloat() * 0.72f,
-                twinklePhase = rng.nextFloat() * 6.28f
-            )
-        }
-    }
+    val palette = CalmColors.palette
+    val isDark = palette.isDark
 
-    val transition = rememberInfiniteTransition(label = "starfield")
-    val phase by transition.animateFloat(
+    // Cool Ice Blue + Misty Slate Blue + Low-Saturation Blue-Gray (strictly 8%~25% opacity)
+    val ring1Color = if (isDark) Color(0xFF64C5FF) else Color(0xFF2596F3)
+    val ring2Color = if (isDark) Color(0xFF7CA6D0) else Color(0xFF5B7FA8)
+    val ring3Color = Color(0xFF6D84A3)
+    val centerMaskBg = if (isDark) palette.bgMid else palette.bgTop
+
+    val transition = rememberInfiniteTransition(label = "acoustic_ripple")
+
+    // Ultra-slow staggered counter-rotations
+    val rot1 by transition.animateFloat(
         initialValue = 0f,
-        targetValue = (Math.PI * 2.0).toFloat(),
+        targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12000, easing = LinearEasing),
+            animation = tween(durationMillis = 44_000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "star_phase"
+        label = "ripple_rot_1"
+    )
+    val rot2 by transition.animateFloat(
+        initialValue = 360f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 62_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ripple_rot_2"
+    )
+    val rot3 by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 84_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ripple_rot_3"
     )
 
-    val starTint = CalmColors.palette.starColor
+    // Soft staggered breathing scale (like quiet acoustic waves expanding outward)
+    val breath1 by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 5200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ripple_breath_1"
+    )
+    val breath2 by transition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 6600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ripple_breath_2"
+    )
+    val breath3 by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 8000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ripple_breath_3"
+    )
+
+    var textBoxSize by remember { mutableStateOf(IntSize.Zero) }
+
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
         Canvas(
             modifier = Modifier
-                .size(270.dp)
                 .fillMaxSize()
+                .padding(horizontal = 8.dp)
         ) {
             val center = Offset(size.width / 2f, size.height / 2f)
-            val maxR = minOf(size.width, size.height) / 2f
-            stars.forEach { star ->
-                val a = star.angleRad + phase * 0.08f
-                val r = maxR * star.radiusFraction
-                val x = center.x + cos(a) * r
-                val y = center.y + sin(a) * r
-                val pulse = 0.70f + 0.30f * sin(phase * 2f + star.twinklePhase)
-                drawCircle(
-                    color = starTint.copy(alpha = (star.alpha * pulse).coerceIn(0.10f, 0.90f)),
-                    radius = star.sizeDp.dp.toPx(),
-                    center = Offset(x, y)
-                )
+            val maxR = (minOf(size.width, size.height) * 0.48f).coerceAtLeast(110.dp.toPx())
+
+            // Ensure inner ring strictly clears the center text bounding box!
+            val measuredTextR = if (textBoxSize.width > 0 && textBoxSize.height > 0) {
+                hypot(textBoxSize.width / 2f, textBoxSize.height / 2f) + 16.dp.toPx()
+            } else {
+                86.dp.toPx()
             }
+            val safeInnerR = measuredTextR.coerceIn(maxR * 0.62f, maxR * 0.72f)
+            val ringGap = ((maxR - safeInnerR) / 2.15f).coerceAtLeast(15.dp.toPx())
+
+            val r1 = safeInnerR * (0.985f + 0.032f * breath1)
+            val r2 = (safeInnerR + ringGap) * (0.980f + 0.036f * breath2)
+            val r3 = (safeInnerR + ringGap * 2f) * (0.975f + 0.040f * breath3)
+
+            // Helper to draw crisp broken-arc ring with rounded caps
+            fun drawBrokenRing(
+                radius: Float,
+                angleOffsetDeg: Float,
+                strokeDp: Float,
+                color: Color,
+                baseAlpha: Float,
+                arcs: List<Pair<Float, Float>>
+            ) {
+                val tl = Offset(center.x - radius, center.y - radius)
+                val sz = Size(radius * 2f, radius * 2f)
+                val stroke = Stroke(width = strokeDp.dp.toPx(), cap = StrokeCap.Round)
+                rotate(degrees = angleOffsetDeg, pivot = center) {
+                    arcs.forEachIndexed { idx, (start, sweep) ->
+                        val segAlpha = (baseAlpha * if (idx == 0) 1f else 0.68f).coerceIn(0.08f, 0.25f)
+                        drawArc(
+                            color = color.copy(alpha = segAlpha),
+                            startAngle = start,
+                            sweepAngle = sweep,
+                            useCenter = false,
+                            topLeft = tl,
+                            size = sz,
+                            style = stroke
+                        )
+                    }
+                }
+            }
+
+            // Ring 1 (Innermost outer halo): Cool ice-blue, 20%..25% opacity
+            drawBrokenRing(
+                radius = r1,
+                angleOffsetDeg = rot1,
+                strokeDp = 1.25f,
+                color = ring1Color,
+                baseAlpha = (0.19f + 0.06f * breath1).coerceIn(0.08f, 0.25f),
+                arcs = listOf(-82f to 218f, 156f to 100f)
+            )
+
+            // Ring 2 (Middle ripple): Misty ice blue-gray, counter-rotating, 13%..18% opacity
+            drawBrokenRing(
+                radius = r2,
+                angleOffsetDeg = rot2,
+                strokeDp = 1.0f,
+                color = ring2Color,
+                baseAlpha = (0.13f + 0.05f * breath2).coerceIn(0.08f, 0.25f),
+                arcs = listOf(-40f to 188f, 170f to 124f)
+            )
+
+            // Ring 3 (Outer faint wave): Low-saturation blue-gray, 8%..12% opacity
+            drawBrokenRing(
+                radius = r3,
+                angleOffsetDeg = rot3,
+                strokeDp = 0.85f,
+                color = ring3Color,
+                baseAlpha = (0.08f + 0.04f * breath3).coerceIn(0.08f, 0.25f),
+                arcs = listOf(-95f to 120f, 48f to 112f, 186f to 62f)
+            )
+
+            // Center quiet radial vignette mask: keeps the typography zone 100% clean & untouched
+            val maskR = (safeInnerR * 0.96f).coerceAtLeast(1f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.00f to centerMaskBg.copy(alpha = 0.96f),
+                    0.72f to centerMaskBg.copy(alpha = 0.88f),
+                    1.00f to Color.Transparent,
+                    center = center,
+                    radius = maskR
+                ),
+                radius = maskR,
+                center = center
+            )
         }
 
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier
+                .onSizeChanged { textBoxSize = it }
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             DurationHeadline(
                 seconds = totalSeconds,
-                numberSize = 38.sp,
+                numberSize = 40.sp,
                 unitSize = 17.sp
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = subtitle,
                 color = CalmColors.TextSecondary,
-                fontSize = 13.sp
+                fontSize = 12.5.sp
             )
         }
     }

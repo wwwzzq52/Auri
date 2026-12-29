@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,6 +25,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -38,8 +39,10 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Clean consumer-friendly Equalizer card (powered under the hood by our 64-band RBJ stereo
- * DynamicsProcessing engine with automatic anti-clipping & dynamic player session binding).
+ * Apple iOS 26 style Equalizer & Sound Customization card:
+ * - Clean header with iOS Blue squircle icon badge + authentic iOS Spring Green toggle.
+ * - Capsule preset switcher + 5 tactile plump sliders with haptic zero detent.
+ * - Apple Settings inset-grouped disclosure rows for Personalized Hearing & Global Spatial Audio.
  */
 @Composable
 fun AppleEqualizerCard(
@@ -63,29 +66,40 @@ fun AppleEqualizerCard(
     val presetLabels = remember { listOf("默认", "流行", "摇滚", "人声", "低音") }
     val activeIdx = presets.indexOf(eqState.preset).coerceAtLeast(0)
 
-    GlassCard(modifier = modifier.fillMaxWidth()) {
+    GlassCard(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp)
+    ) {
         Column(
             modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(15.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "均衡器",
-                        color = CalmColors.TextPrimary,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.3).sp
-                    )
-                    Text(
-                        text = if (!eqState.enabled) "已关闭" else eqState.preset.label,
-                        color = CalmColors.TextSecondary,
-                        fontSize = 12.sp
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(11.dp)
+                ) {
+                    IosSquircleBadge(backgroundColor = CalmColors.AccentBlue, size = 32.dp) {
+                        EqualizerBarsIcon(tint = Color.White, size = 17.dp)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = "均衡器",
+                            color = CalmColors.TextPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.3).sp
+                        )
+                        Text(
+                            text = if (!eqState.enabled) "已关闭" else "${eqState.preset.label} · 全局生效",
+                            color = CalmColors.TextSecondary,
+                            fontSize = 11.5.sp
+                        )
+                    }
                 }
                 GlassToggleSwitch(
                     checked = eqState.enabled,
@@ -98,14 +112,14 @@ fun AppleEqualizerCard(
                 items = presetLabels,
                 selectedIndex = activeIdx,
                 onSelectIndex = { idx -> presets.getOrNull(idx)?.let(onSelectPreset) },
-                height = 40.dp,
+                height = 39.dp,
                 fontSize = 12.sp
             )
 
             // 5 plump sliders
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(15.dp)
             ) {
                 EQ_BAND_SPECS.forEachIndexed { idx, spec ->
                     val gainDb = eqState.bandGainsDb.getOrElse(idx) { 0f }
@@ -119,37 +133,57 @@ fun AppleEqualizerCard(
                 }
             }
 
-            HorizontalDivider(color = CalmColors.Divider)
+            IosInsetDivider(indentStart = 0.dp)
 
-            // Plain-language buttons for global sound features
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                val hearLabel = if (eqState.hearingProfile.compensationEnabled && eqState.hearingProfile.isCalibrated) {
-                    "个性听感 · 已开"
-                } else {
-                    "个性听感与平衡"
+            // Authentic iOS Settings Inset-Grouped Disclosure Rows
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                val hearActive = eqState.hearingProfile.compensationEnabled && eqState.hearingProfile.isCalibrated
+                IosInsetGroupedRow(
+                    title = "个性听感与声道平衡",
+                    subtitle = if (hearActive) "已开启专属优化 · ${eqState.hearingProfile.strengthPercent}%" else "左右耳独立听感测试与平衡",
+                    badgeColor = CalmColors.Cyan,
+                    badgeIcon = { WaveformIcon(tint = Color.White, size = 16.dp) },
+                    onClick = onOpenHearingTest
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (hearActive) {
+                            Text(
+                                text = "已开",
+                                color = CalmColors.SafeGreen,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        ChevronRightIcon(tint = CalmColors.TextMuted, size = 14.dp)
+                    }
                 }
-                GlassButton(
-                    text = hearLabel,
-                    onClick = onOpenHearingTest,
-                    tone = GlassButtonTone.NEUTRAL,
-                    compact = true,
-                    modifier = Modifier.weight(1f)
-                )
-                val spatialLabel = if (eqState.spatialMode.name != "OFF") {
-                    "空间音效 · ${eqState.spatialMode.label}"
-                } else {
-                    "空间音效"
+
+                IosInsetDivider(indentStart = 42.dp)
+
+                val spatialOn = eqState.spatialMode.name != "OFF"
+                IosInsetGroupedRow(
+                    title = "全局空间音效",
+                    subtitle = if (spatialOn) "当前模式：${eqState.spatialMode.label}" else "影院氛围 / 音乐厅声场增强",
+                    badgeColor = CalmColors.Indigo,
+                    badgeIcon = { SpatialWavesIcon(tint = Color.White, size = 16.dp) },
+                    onClick = onOpenSpatialAudio
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = if (spatialOn) eqState.spatialMode.label else "关闭",
+                            color = if (spatialOn) CalmColors.AccentBlue else CalmColors.TextMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        ChevronRightIcon(tint = CalmColors.TextMuted, size = 14.dp)
+                    }
                 }
-                GlassButton(
-                    text = spatialLabel,
-                    onClick = onOpenSpatialAudio,
-                    tone = GlassButtonTone.NEUTRAL,
-                    compact = true,
-                    modifier = Modifier.weight(1f)
-                )
             }
         }
     }
@@ -200,7 +234,7 @@ private fun AppleEqBandRow(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -210,7 +244,7 @@ private fun AppleEqBandRow(
             Text(
                 text = title,
                 color = if (enabled) CalmColors.TextPrimary else CalmColors.TextMuted,
-                fontSize = 15.sp,
+                fontSize = 14.5.sp,
                 fontWeight = FontWeight.SemiBold
             )
             Row(
@@ -221,12 +255,13 @@ private fun AppleEqBandRow(
                     text = formattedDb,
                     color = if (abs(gainDb) > 0.1f && enabled) palette.accentBlue else CalmColors.TextMuted,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
                 )
                 Text(
                     text = freqLabel,
                     color = CalmColors.TextSecondary,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
                 )
             }
@@ -235,7 +270,7 @@ private fun AppleEqBandRow(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp)
+                .height(32.dp)
                 .pointerInput(enabled) {
                     detectTapGestures { offset ->
                         if (size.width > 0) updateFromRatio(offset.x / size.width.toFloat())
@@ -254,10 +289,10 @@ private fun AppleEqBandRow(
         ) {
             val w = size.width
             val h = size.height
-            val trackH = 14.dp.toPx()
+            val trackH = 13.dp.toPx()
             val trackTop = (h - trackH) / 2f
             val handleW = (if (isDragging) 6.dp else 4.5.dp).toPx()
-            val handleH = (if (isDragging) 34.dp else 30.dp).toPx()
+            val handleH = (if (isDragging) 32.dp else 28.dp).toPx()
             val gap = 4.5.dp.toPx()
 
             val handleCenterX = (handleW / 2f) + animatedFrac * (w - handleW)
@@ -290,7 +325,7 @@ private fun AppleEqBandRow(
                 if (rightW > 14.dp.toPx()) {
                     drawCircle(
                         color = if (enabled) palette.accentBlue.copy(alpha = 0.85f) else palette.textMuted,
-                        radius = 2.1.dp.toPx(),
+                        radius = 2.0.dp.toPx(),
                         center = Offset(w - trackH * 0.45f, h / 2f)
                     )
                 }

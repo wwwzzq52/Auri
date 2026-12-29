@@ -328,13 +328,14 @@ private fun DrawScope.drawFlowingFresnelRim(
 }
 
 /**
- * Adaptive page backdrop:
- * - Light Mode: Ultra-clean solid light gray (#F2F3F5) matching the reference screenshot (no grid, no glow).
- * - Dark Mode:  Deep obsidian canvas (#111214) with subtle cool liquid top glow & refined blueprint grid.
+ * Authentic Apple iOS 26 page backdrop:
+ * - Light Mode: Official iOS systemGroupedBackground (#F2F2F7), ultra-clean and quiet.
+ * - Dark Mode:  Deep OLED obsidian canvas (#0C1018 -> #05070B) with a whisper-subtle ambient
+ *               top sapphire bloom — ZERO noisy blueprint engineering grid lines!
  */
 @Composable
 fun BlueprintBackground(
-    showGrid: Boolean = true,
+    @Suppress("UNUSED_PARAMETER") showGrid: Boolean = true,
     showTopGlow: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -348,7 +349,7 @@ fun BlueprintBackground(
                 if (palette.isDark) {
                     Brush.verticalGradient(
                         0.0f to palette.bgTop,
-                        0.36f to palette.bgMid,
+                        0.32f to palette.bgMid,
                         1.0f to palette.bgBottom
                     )
                 } else {
@@ -356,52 +357,23 @@ fun BlueprintBackground(
                 }
             )
     ) {
-        if (palette.isDark) {
+        if (palette.isDark && showTopGlow) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                if (showTopGlow) {
-                    val driftX = (light.tiltX * 26.dp.toPx()) + (sin(Math.toRadians(light.angleDeg.toDouble())).toFloat() * 12.dp.toPx())
-                    val driftY = (light.tiltY * 20.dp.toPx()) + (cos(Math.toRadians(light.angleDeg.toDouble())).toFloat() * 9.dp.toPx())
-                    val radiusScale = 0.84f + 0.07f * light.breath
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                palette.topGlow.copy(alpha = 0.16f + 0.04f * light.breath),
-                                Color.Transparent
-                            ),
-                            center = Offset(size.width * 0.5f + driftX, size.height * 0.11f + driftY),
-                            radius = size.width * radiusScale
+                val driftX = (light.tiltX * 22.dp.toPx()) + (sin(Math.toRadians(light.angleDeg.toDouble())).toFloat() * 10.dp.toPx())
+                val driftY = (light.tiltY * 16.dp.toPx()) + (cos(Math.toRadians(light.angleDeg.toDouble())).toFloat() * 8.dp.toPx())
+                val radiusScale = 0.78f + 0.06f * light.breath
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            palette.topGlow.copy(alpha = 0.13f + 0.03f * light.breath),
+                            Color.Transparent
                         ),
-                        radius = size.width * radiusScale,
-                        center = Offset(size.width * 0.5f + driftX, size.height * 0.11f + driftY)
-                    )
-                }
-
-                if (showGrid) {
-                    val step = 22.dp.toPx()
-                    val majorStep = step * 4
-                    var x = 0f
-                    while (x <= size.width) {
-                        val isMajor = (x % majorStep) < 1f
-                        drawLine(
-                            color = palette.gridLine.copy(alpha = if (isMajor) 0.042f else 0.020f),
-                            start = Offset(x, 0f),
-                            end = Offset(x, size.height),
-                            strokeWidth = 1f
-                        )
-                        x += step
-                    }
-                    var y = 0f
-                    while (y <= size.height) {
-                        val isMajor = (y % majorStep) < 1f
-                        drawLine(
-                            color = palette.gridLine.copy(alpha = if (isMajor) 0.042f else 0.020f),
-                            start = Offset(0f, y),
-                            end = Offset(size.width, y),
-                            strokeWidth = 1f
-                        )
-                        y += step
-                    }
-                }
+                        center = Offset(size.width * 0.5f + driftX, size.height * 0.09f + driftY),
+                        radius = size.width * radiusScale
+                    ),
+                    radius = size.width * radiusScale,
+                    center = Offset(size.width * 0.5f + driftX, size.height * 0.09f + driftY)
+                )
             }
         }
         content()
@@ -409,19 +381,18 @@ fun BlueprintBackground(
 }
 
 /**
- * Adaptive surface card:
- * - Light Mode: Clean flat crisp white card (#FFFFFF) with subtle hairline border & soft elevation,
- *               matching the reference screenshot with NO liquid glass effects.
- * - Dark Mode:  Preserves the full signature Liquid Glass aesthetic (translucent layered dark glass,
- *               flowing Fresnel rim, subtle 3D touch tilt, and touch-following radial reflection).
+ * Apple iOS 26 HIG Grouped Surface Card (concentric 24.dp continuous radius):
+ * - Light Mode: Crisp pure white grouped card (#FFFFFF) with hairline 0.65.dp border & soft elevation.
+ * - Dark Mode:  Elevated translucent OLED obsidian card (#1B1F2A -> #12151D) with subtle
+ *               3D touch tilt, directional specular reflection & quiet Fresnel rim.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(20.dp),
-    alphaTop: Float = 0.78f,
-    alphaBottom: Float = 0.88f,
+    shape: Shape = RoundedCornerShape(24.dp),
+    alphaTop: Float = 0.88f,
+    alphaBottom: Float = 0.94f,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
@@ -470,16 +441,16 @@ fun GlassCard(
                 .drawBehind {
                     drawSoftGlassShadow(
                         shadowPaint = shadowPaint,
-                        cornerRadiusPx = 20.dp.toPx(),
+                        cornerRadiusPx = 24.dp.toPx(),
                         dxPx = 0f,
-                        dyPx = 2.dp.toPx(),
-                        blurPx = 8.dp.toPx(),
+                        dyPx = 3.dp.toPx(),
+                        blurPx = 10.dp.toPx(),
                         shadowColor = palette.shadowColor.copy(alpha = 0.045f)
                     )
                 }
                 .clip(shape)
                 .background(palette.cardSurface)
-                .border(0.8.dp, palette.cardBorderTop, shape)
+                .border(0.65.dp, palette.cardBorderTop, shape)
                 .then(clickableModifier),
             content = content
         )
@@ -614,10 +585,10 @@ fun GlassCard(
                 drawFlowingFresnelRim(
                     cache = rimCache,
                     light = cardLight,
-                    cornerRadiusPx = 20.dp.toPx(),
-                    strokeWidthPx = (1.1f + 0.25f * touchGlowAlpha).dp.toPx(),
+                    cornerRadiusPx = 24.dp.toPx(),
+                    strokeWidthPx = (0.95f + 0.25f * touchGlowAlpha).dp.toPx(),
                     tint = palette.rimHighlight,
-                    alphaScale = 0.68f + 0.28f * touchGlowAlpha,
+                    alphaScale = 0.48f + 0.26f * touchGlowAlpha,
                     pressed = pressed && isInteractive
                 )
             }
@@ -931,11 +902,6 @@ fun GlassToggleSwitch(
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
         label = "switch_pos"
     )
-    val thumbScale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 1.07f else 1f,
-        animationSpec = spring(dampingRatio = 0.60f, stiffness = 540f),
-        label = "switch_thumb_scale"
-    )
     val trackTop by animateColorAsState(
         targetValue = if (checked) palette.switchTrackOnTop else palette.switchTrackOffTop,
         label = "switch_track_top"
@@ -946,9 +912,15 @@ fun GlassToggleSwitch(
     )
 
     val shadowPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
-    val trackW = 52.dp
-    val trackH = 30.dp
-    val thumbSize = 24.dp
+    // Authentic Apple iOS 51x31dp toggle switch with signature press-stretch thumb!
+    val trackW = 51.dp
+    val trackH = 31.dp
+    val thumbH = 27.dp
+    val thumbW by animateDpAsState(
+        targetValue = if (pressed && enabled) 32.dp else 27.dp,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
+        label = "switch_thumb_w"
+    )
 
     Box(
         modifier = modifier
@@ -966,28 +938,27 @@ fun GlassToggleSwitch(
             },
         contentAlignment = Alignment.CenterStart
     ) {
-        val travel = trackW - thumbSize - 6.dp
-        val xOffset = 3.dp + (travel * fraction)
+        val travel = (trackW - thumbW - 4.dp).coerceAtLeast(0.dp)
+        val xOffset = 2.dp + (travel * fraction)
 
         Box(
             modifier = Modifier
                 .offset(x = xOffset)
-                .size(thumbSize)
+                .size(width = thumbW, height = thumbH)
                 .graphicsLayer {
-                    scaleX = thumbScale
-                    scaleY = thumbScale
+                    scaleY = if (pressed && enabled) 1.03f else 1f
                 }
                 .drawBehind {
                     drawSoftGlassShadow(
                         shadowPaint = shadowPaint,
-                        cornerRadiusPx = this.size.minDimension / 2f,
+                        cornerRadiusPx = this.size.height / 2f,
                         dxPx = 0f,
-                        dyPx = 1.5.dp.toPx(),
-                        blurPx = 3.5.dp.toPx(),
-                        shadowColor = Color.Black.copy(alpha = 0.22f)
+                        dyPx = 1.8.dp.toPx(),
+                        blurPx = 4.dp.toPx(),
+                        shadowColor = Color.Black.copy(alpha = 0.20f)
                     )
                 }
-                .clip(CircleShape)
+                .clip(RoundedCornerShape(50))
                 .background(if (checked) palette.switchThumbOn else palette.switchThumbOff)
         )
     }
@@ -1149,6 +1120,141 @@ fun CardBadgeHeader(
 }
 
 @Composable
+fun IosTopCapsuleButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = CalmColors.palette
+    val view = LocalView.current
+    val context = LocalContext.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = if (pressed) spring(dampingRatio = 0.82f, stiffness = 750f) else spring(dampingRatio = 0.40f, stiffness = 380f),
+        label = "top_capsule_scale"
+    )
+    val shadowPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+
+    Box(
+        modifier = modifier
+            .height(34.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .drawBehind {
+                drawSoftGlassShadow(
+                    shadowPaint = shadowPaint,
+                    cornerRadiusPx = size.height / 2f,
+                    dxPx = 0f,
+                    dyPx = (if (palette.isDark) 4.dp else 3.dp).toPx(),
+                    blurPx = (if (palette.isDark) 10.dp else 9.dp).toPx(),
+                    shadowColor = palette.shadowColor.copy(alpha = if (palette.isDark) 0.40f else 0.08f)
+                )
+            }
+            .clip(RoundedCornerShape(50))
+            .background(
+                if (palette.isDark) {
+                    Brush.verticalGradient(listOf(Color(0xE01F2534), Color(0xE0161B26)))
+                } else {
+                    Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFF0F3F8)))
+                }
+            )
+            .border(
+                width = 0.85.dp,
+                color = if (palette.isDark) Color(0xFFDCEBFF).copy(alpha = 0.14f) else Color(0xFFCCD4E0),
+                shape = RoundedCornerShape(50)
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null
+            ) {
+                performButtonHaptic(view, context, strong = false)
+                onClick()
+            }
+            .padding(horizontal = 13.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            color = palette.textPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun IosInsetGroupedRow(
+    title: String,
+    subtitle: String? = null,
+    badgeColor: Color,
+    badgeIcon: @Composable () -> Unit,
+    onClick: (() -> Unit)? = null,
+    trailing: @Composable () -> Unit
+) {
+    val view = LocalView.current
+    val context = LocalContext.current
+    val rowMod = if (onClick != null) {
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable {
+                performButtonHaptic(view, context, strong = false)
+                onClick()
+            }
+            .padding(vertical = 8.dp)
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp)
+    }
+
+    Row(
+        modifier = rowMod,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        IosSquircleBadge(backgroundColor = badgeColor) {
+            badgeIcon()
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = title,
+                color = CalmColors.TextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    color = CalmColors.TextSecondary,
+                    fontSize = 11.5.sp
+                )
+            }
+        }
+        trailing()
+    }
+}
+
+@Composable
+fun IosInsetDivider(indentStart: Dp = 42.dp) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = indentStart)
+            .height(0.65.dp)
+            .background(CalmColors.Divider)
+    )
+}
+
+@Composable
 fun DurationHeadline(
     seconds: Long,
     numberSize: TextUnit = 32.sp,
@@ -1166,8 +1272,9 @@ fun DurationHeadline(
             text = hours,
             color = color,
             fontSize = numberSize,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.5).sp
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.8).sp,
+            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
         )
         Text(
             text = hUnit,
@@ -1180,8 +1287,9 @@ fun DurationHeadline(
             text = mins,
             color = color,
             fontSize = numberSize,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.5).sp
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.8).sp,
+            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
         )
         Text(
             text = "min",

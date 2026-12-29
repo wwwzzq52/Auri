@@ -1,15 +1,22 @@
 package com.example.calmbuds.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -210,6 +217,122 @@ fun PlusIcon(tint: Color, size: Dp = 28.dp) {
         val strokeW = 2.2.dp.toPx()
         drawLine(tint, Offset(w * 0.5f, h * 0.16f), Offset(w * 0.5f, h * 0.84f), strokeWidth = strokeW, cap = StrokeCap.Round)
         drawLine(tint, Offset(w * 0.16f, h * 0.5f), Offset(w * 0.84f, h * 0.5f), strokeWidth = strokeW, cap = StrokeCap.Round)
+    }
+}
+
+/**
+ * Iconic Apple iOS Settings / Apple Health colored squircle icon container (30dp, 8.5dp radius).
+ */
+@Composable
+fun IosSquircleBadge(
+    backgroundColor: Color,
+    size: Dp = 30.dp,
+    icon: @Composable () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(size * 0.28f))
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        backgroundColor,
+                        backgroundColor.copy(alpha = 0.88f)
+                    )
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        icon()
+    }
+}
+
+@Composable
+fun SettingsGearIcon(tint: Color, size: Dp = 20.dp) {
+    Canvas(modifier = Modifier.size(size)) {
+        val c = Offset(this.size.width / 2f, this.size.height / 2f)
+        val sw = 1.65.dp.toPx()
+        drawCircle(tint, radius = this.size.width * 0.17f, center = c, style = Stroke(sw))
+        drawCircle(tint, radius = this.size.width * 0.31f, center = c, style = Stroke(sw * 0.88f))
+        val innerR = this.size.width * 0.34f
+        val outerR = this.size.width * 0.44f
+        for (i in 0 until 8) {
+            val rad = Math.toRadians(i * 45.0)
+            val p1 = Offset(c.x + (innerR * cos(rad)).toFloat(), c.y + (innerR * sin(rad)).toFloat())
+            val p2 = Offset(c.x + (outerR * cos(rad)).toFloat(), c.y + (outerR * sin(rad)).toFloat())
+            drawLine(tint, p1, p2, strokeWidth = 1.9.dp.toPx(), cap = StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+fun ShieldCheckIcon(tint: Color, size: Dp = 16.dp) {
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = 1.65.dp.toPx()
+        val shield = Path().apply {
+            moveTo(w * 0.50f, h * 0.10f)
+            lineTo(w * 0.84f, h * 0.24f)
+            lineTo(w * 0.84f, h * 0.50f)
+            cubicTo(w * 0.84f, h * 0.72f, w * 0.68f, h * 0.85f, w * 0.50f, h * 0.92f)
+            cubicTo(w * 0.32f, h * 0.85f, w * 0.16f, h * 0.72f, w * 0.16f, h * 0.50f)
+            lineTo(w * 0.16f, h * 0.24f)
+            close()
+        }
+        drawPath(shield, color = tint, style = Stroke(sw, join = StrokeJoin.Round))
+        val check = Path().apply {
+            moveTo(w * 0.35f, h * 0.52f)
+            lineTo(w * 0.46f, h * 0.63f)
+            lineTo(w * 0.67f, h * 0.40f)
+        }
+        drawPath(check, color = tint, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+fun EqualizerBarsIcon(tint: Color, size: Dp = 16.dp) {
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = 2.0.dp.toPx()
+        val xs = listOf(0.20f, 0.40f, 0.60f, 0.80f)
+        val tops = listOf(0.52f, 0.22f, 0.40f, 0.18f)
+        xs.forEachIndexed { idx, x ->
+            drawLine(tint, Offset(w * x, h * tops[idx]), Offset(w * x, h * 0.82f), strokeWidth = sw, cap = StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+fun SpatialWavesIcon(tint: Color, size: Dp = 16.dp) {
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val c = Offset(w * 0.5f, h * 0.5f)
+        val sw = 1.5.dp.toPx()
+        drawCircle(tint, radius = w * 0.13f, center = c)
+        for (radFrac in listOf(0.28f, 0.43f)) {
+            val r = w * radFrac
+            val tl = Offset(c.x - r, c.y - r)
+            val sz = Size(r * 2f, r * 2f)
+            drawArc(tint, -42f, 84f, false, tl, sz, style = Stroke(sw, cap = StrokeCap.Round))
+            drawArc(tint, 138f, 84f, false, tl, sz, style = Stroke(sw, cap = StrokeCap.Round))
+        }
+    }
+}
+
+@Composable
+fun ChevronRightIcon(tint: Color, size: Dp = 14.dp) {
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val path = Path().apply {
+            moveTo(w * 0.34f, h * 0.20f)
+            lineTo(w * 0.68f, h * 0.50f)
+            lineTo(w * 0.34f, h * 0.80f)
+        }
+        drawPath(path, color = tint, style = Stroke(1.9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 

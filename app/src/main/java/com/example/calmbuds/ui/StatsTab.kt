@@ -51,8 +51,10 @@ import com.example.calmbuds.ui.components.DurationHeadline
 import com.example.calmbuds.ui.components.GlassCard
 import com.example.calmbuds.ui.components.GlassCircleButton
 import com.example.calmbuds.ui.components.HeadphoneMiniIcon
+import com.example.calmbuds.ui.components.IosInsetDivider
+import com.example.calmbuds.ui.components.IosSquircleBadge
 import com.example.calmbuds.ui.components.PeriodSegmentedControl
-import com.example.calmbuds.ui.components.SlidersIcon
+import com.example.calmbuds.ui.components.SettingsGearIcon
 import com.example.calmbuds.ui.components.SunIcon
 import com.example.calmbuds.ui.components.WaveformIcon
 import com.example.calmbuds.ui.theme.CalmColors
@@ -79,7 +81,7 @@ fun StatsTab(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header: 统计 + floating sliders circle button
+        // Apple iOS Large Title header + floating glass gear circle button
         item {
             Row(
                 modifier = Modifier
@@ -91,26 +93,28 @@ fun StatsTab(
                 Text(
                     text = "统计",
                     color = CalmColors.TextPrimary,
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.Bold
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.8).sp
                 )
-                GlassCircleButton(onClick = onOpenSettings) {
-                    SlidersIcon(tint = CalmColors.palette.circleBtnIcon, size = 20.dp)
+                GlassCircleButton(onClick = onOpenSettings, size = 40.dp) {
+                    SettingsGearIcon(tint = CalmColors.palette.circleBtnIcon, size = 19.dp)
                 }
             }
         }
 
-        // Personal records heading
+        // Apple Health style section heading
         item {
             Text(
                 text = "个人纪录",
                 color = CalmColors.TextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.3).sp
             )
         }
 
-        // 2x2 Personal records grid (matches Image 2)
+        // 2x2 Apple Health Personal Records Grid with colored category badges
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
@@ -124,7 +128,15 @@ fun StatsTab(
                                 .padding(15.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
-                            CardBadgeHeader("单日佩戴最长", icon = { SunIcon(CalmColors.TextPrimary) })
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                IosSquircleBadge(backgroundColor = CalmColors.WarnAmber, size = 24.dp) {
+                                    SunIcon(Color.White, size = 13.dp)
+                                }
+                                Text("单日佩戴最长", color = CalmColors.WarnAmber, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            }
                             DurationHeadline(
                                 seconds = records.longestDaySec,
                                 numberSize = 27.sp,
@@ -145,7 +157,15 @@ fun StatsTab(
                                 .padding(15.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
-                            CardBadgeHeader("单次佩戴最长", icon = { ClockIcon(CalmColors.TextPrimary) })
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                IosSquircleBadge(backgroundColor = CalmColors.AccentBlue, size = 24.dp) {
+                                    ClockIcon(Color.White, size = 13.dp)
+                                }
+                                Text("单次佩戴最长", color = CalmColors.AccentBlue, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            }
                             DurationHeadline(
                                 seconds = records.longestSessionSec,
                                 numberSize = 27.sp,
@@ -172,13 +192,22 @@ fun StatsTab(
                                 .padding(15.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
-                            CardBadgeHeader("连续记录最长", icon = { CalendarIcon(CalmColors.TextPrimary) })
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                IosSquircleBadge(backgroundColor = CalmColors.SafeGreen, size = 24.dp) {
+                                    CalendarIcon(Color.White, size = 13.dp)
+                                }
+                                Text("连续记录最长", color = CalmColors.SafeGreen, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            }
                             Row(verticalAlignment = Alignment.Bottom) {
                                 Text(
                                     text = "${records.longestStreakDays}",
                                     color = CalmColors.TextPrimary,
                                     fontSize = 28.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.Bold,
+                                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
                                 )
                                 Text(
                                     text = " 天",
@@ -203,7 +232,15 @@ fun StatsTab(
                                 .padding(15.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
-                            CardBadgeHeader("单月佩戴最长", icon = { CalendarIcon(CalmColors.TextPrimary) })
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                IosSquircleBadge(backgroundColor = CalmColors.Indigo, size = 24.dp) {
+                                    CalendarIcon(Color.White, size = 13.dp)
+                                }
+                                Text("单月佩戴最长", color = CalmColors.Indigo, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            }
                             DurationHeadline(
                                 seconds = records.longestMonthSec,
                                 numberSize = 26.sp,
@@ -379,6 +416,9 @@ fun StatsTab(
                                 stat = item,
                                 onClick = { onDeviceClick(item) }
                             )
+                            if (idx < stats.deviceRanking.lastIndex) {
+                                IosInsetDivider(indentStart = 62.dp)
+                            }
                         }
                     }
                 }
