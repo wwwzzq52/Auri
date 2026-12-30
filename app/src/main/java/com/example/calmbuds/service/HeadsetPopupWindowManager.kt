@@ -49,6 +49,7 @@ import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.calmbuds.MainActivity
+import com.example.calmbuds.data.HeadsetStatsRepository
 import com.example.calmbuds.data.HeadsetUsageTracker
 import com.example.calmbuds.model.DeviceIconType
 import com.example.calmbuds.model.guessDeviceIconType
@@ -83,6 +84,7 @@ object HeadsetPopupWindowManager {
     private var lastSessionAddress: String? = null
     private var lastSessionName: String? = null
     private var lastSessionTriggerMs: Long = 0L
+    private var popupGeneration: Long = 0L
 
     private const val PREFS_NAME = "calmbuds_prefs"
     private const val KEY_POPUP_SHOWN_SESSION = "popup_shown_session_key"
@@ -113,6 +115,7 @@ object HeadsetPopupWindowManager {
         context: Context,
         title: String,
         message: String,
+        accentEmoji: String = "🎧",
         onAcknowledge: () -> Unit
     ) {
         val appCtx = context.applicationContext
@@ -155,7 +158,7 @@ object HeadsetPopupWindowManager {
             }
             topRow.addView(
                 TextView(overlayCtx).apply {
-                    text = "🎧 $title"
+                    text = "$accentEmoji $title"
                     setTextColor(Color.parseColor(if (isDark) "#4B91FF" else "#2574EA"))
                     textSize = 15.5f
                     setTypeface(typeface, Typeface.BOLD)
@@ -337,7 +340,8 @@ object HeadsetPopupWindowManager {
         if (context != null) {
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val saved = prefs.getString(KEY_POPUP_SHOWN_SESSION, null)
-            if (address == null || saved == null || address.equals(saved, ignoreCase = true)) {
+            val isSavedMac = saved != null && saved.contains(":")
+            if (address == null || saved == null || !isSavedMac || address.equals(saved, ignoreCase = true)) {
                 prefs.edit()
                     .remove(KEY_POPUP_SHOWN_SESSION)
                     .remove(KEY_POPUP_SHOWN_NAME)
@@ -345,7 +349,8 @@ object HeadsetPopupWindowManager {
             }
         }
         mainHandler.post {
-            if (address == null || lastSessionAddress == null ||
+            val isLastMac = lastSessionAddress != null && lastSessionAddress!!.contains(":")
+            if (address == null || lastSessionAddress == null || !isLastMac ||
                 address.equals(lastSessionAddress, ignoreCase = true)
             ) {
                 lastSessionAddress = null
@@ -417,7 +422,7 @@ object HeadsetPopupWindowManager {
                 showFallbackConnectNotification(appCtx, deviceName, leftBattery, rightBattery, caseBattery)
                 return@post
             }
-            showOnMainThread(appCtx, deviceName, leftBattery, rightBattery, caseBattery)
+            showOnMainThread(appCtx, deviceName, leftBattery, rightBattery, caseBattery, deviceAddress)
         }
     }
 
@@ -426,8 +431,10 @@ object HeadsetPopupWindowManager {
         deviceName: String,
         leftBattery: Int,
         rightBattery: Int,
-        caseBattery: Int
+        caseBattery: Int,
+        deviceAddress: String? = null
     ) {
+        popupGeneration++
         removeImmediately()
 
         val overlayCtx = createOverlayContext(appCtx)
@@ -562,7 +569,8 @@ object HeadsetPopupWindowManager {
         card.addView(header)
 
         // Centered real volumetric 3D turntable headset view (solid mesh + Blinn-Phong lighting!)
-        val iconType = guessDeviceIconType(deviceName)
+        val iconType = HeadsetStatsRepository.getInstance(overlayCtx)
+            .getDeviceIconType(deviceAddress, deviceName)
         val artView = Headset3DOverlayView(overlayCtx, iconType, isDarkSurface).apply {
             layoutParams = LinearLayout.LayoutParams(dp(188), dp(138)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -1018,12 +1026,17 @@ object HeadsetPopupWindowManager {
         liveUpdateJob?.cancel()
         liveUpdateJob = null
         val view = rootView ?: return
+        val gen = popupGeneration
         view.animate()
             .translationY(view.height.toFloat().coerceAtLeast(320f))
             .alpha(0f)
             .setDuration(240L)
             .setInterpolator(DecelerateInterpolator())
-            .withEndAction { removeImmediately() }
+            .withEndAction {
+                if (gen == popupGeneration) {
+                    removeImmediately()
+                }
+            }
             .start()
     }
 
@@ -1034,6 +1047,7 @@ object HeadsetPopupWindowManager {
         headsetSpinAnimator = null
         releaseVideoPlayerOnly()
         rootView?.let { v ->
+            v.animate().cancel()
             runCatching { windowManager?.removeViewImmediate(v) }
         }
         rootView = null

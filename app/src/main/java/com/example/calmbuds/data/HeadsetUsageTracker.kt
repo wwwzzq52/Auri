@@ -231,7 +231,8 @@ class HeadsetUsageTracker private constructor(context: Context) {
                 nowMs = now,
                 estimatedDb = estimatedDb,
                 isAudioPlaying = playing,
-                stepSeconds = TICK_INTERVAL_SEC
+                stepSeconds = TICK_INTERVAL_SEC,
+                deviceClass = headsetMonitor.currentDeviceClass()
             )
         } else if (lastConnectedId != null) {
             lastConnectedId = null

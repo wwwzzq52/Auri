@@ -24,6 +24,8 @@ import com.example.calmbuds.bluetooth.CompanionPresenceState
 import com.example.calmbuds.data.WeatherUiState
 import com.example.calmbuds.model.AncMode
 import com.example.calmbuds.model.AncUiState
+import com.example.calmbuds.model.CalendarEventItem
+import com.example.calmbuds.model.CalendarScheduleUiState
 import com.example.calmbuds.model.DeviceIconType
 import com.example.calmbuds.model.DeviceSortMode
 import com.example.calmbuds.model.DeviceUsageStat
@@ -48,6 +50,8 @@ import com.example.calmbuds.ui.components.frostedBackdropSource
 import com.example.calmbuds.ui.components.rememberFrostedBackdropState
 import com.example.calmbuds.ui.theme.AppThemeMode
 import com.example.calmbuds.ui.theme.CalmBudsTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun CalmBudsApp(
@@ -65,6 +69,20 @@ fun CalmBudsApp(
     pairing: PairingUiState,
     statsSnapshot: StatsSnapshot,
     devicesSnapshot: StatsSnapshot,
+    calendarState: CalendarScheduleUiState,
+    isAlarmBgReady: Boolean,
+    onRequestCalendarPermission: () -> Unit,
+    onRefreshCalendar: () -> Unit,
+    onCreateTaskReminder: (SaveReminderRequest) -> Unit,
+    onPickAlarmRingtone: () -> Unit,
+    onOpenAlarmBackgroundSetup: () -> Unit,
+    onOpenSystemCalendarEvent: (Long) -> Unit,
+    onToggleTaskCompleted: (Long, Boolean) -> Unit,
+    onToggleReminderEnabled: (Long, Boolean) -> Unit,
+    onDeleteTaskReminder: (Long) -> Unit,
+    onRemindSystemEvent: (CalendarEventItem) -> Unit,
+    onPickCustomOrbMedia: () -> Unit,
+    onDeleteDevices: (Set<String>) -> Unit,
     onSelectStatsPeriod: (StatsPeriod) -> Unit,
     onSelectDevicesPeriod: (StatsPeriod) -> Unit,
     onRequestBluetoothPermission: () -> Unit,
@@ -144,6 +162,7 @@ fun CalmBudsApp(
     var showHearingTest by remember { mutableStateOf(false) }
     var showSpatialAudio by remember { mutableStateOf(false) }
     var showConnectPopup by remember { mutableStateOf(false) }
+    var newReminderMode by remember { mutableStateOf<String?>(null) } // "schedule" | "alarm" | null
     val initialConnectTrigger = remember { connectPopupTrigger }
 
     LaunchedEffect(connectPopupTrigger) {
@@ -219,8 +238,19 @@ fun CalmBudsApp(
 
                                 MainTab.STATS -> StatsTab(
                                     stats = statsSnapshot,
+                                    calendarState = calendarState,
+                                    isAlarmBgReady = isAlarmBgReady,
                                     onSelectPeriod = onSelectStatsPeriod,
-                                    onOpenSettings = { showSettings = true },
+                                    onRequestCalendarPermission = onRequestCalendarPermission,
+                                    onRefreshCalendar = onRefreshCalendar,
+                                    onOpenNewReminder = { newReminderMode = "schedule" },
+                                    onOpenNewAlarm = { newReminderMode = "alarm" },
+                                    onOpenAlarmBackgroundSetup = onOpenAlarmBackgroundSetup,
+                                    onOpenSystemCalendarEvent = onOpenSystemCalendarEvent,
+                                    onToggleTaskCompleted = onToggleTaskCompleted,
+                                    onToggleReminderEnabled = onToggleReminderEnabled,
+                                    onDeleteTaskReminder = onDeleteTaskReminder,
+                                    onRemindSystemEvent = onRemindSystemEvent,
                                     onDeviceClick = { stat -> detailDeviceId = stat.device.id }
                                 )
 
@@ -231,7 +261,8 @@ fun CalmBudsApp(
                                     onOpenSortAndMerge = { showSortMerge = true },
                                     onDeviceClick = { stat -> detailDeviceId = stat.device.id },
                                     onDeviceLongClick = { stat -> manageDeviceId = stat.device.id },
-                                    onAddDeviceClick = { showPairing = true }
+                                    onAddDeviceClick = { showPairing = true },
+                                    onPickCustomOrbMedia = onPickCustomOrbMedia
                                 )
                             }
                         }
@@ -250,8 +281,13 @@ fun CalmBudsApp(
 
                 // Modals
                 detailStat?.let { stat ->
-                    val sessions = remember(stat.device.id, statsSnapshot.periodTotalSec) {
-                        onLoadDeviceSessions(stat.device.id)
+                    var sessions by remember(stat.device.id) {
+                        mutableStateOf<List<ListeningSession>>(emptyList())
+                    }
+                    LaunchedEffect(stat.device.id, statsSnapshot.periodTotalSec) {
+                        sessions = withContext(Dispatchers.IO) {
+                            onLoadDeviceSessions(stat.device.id)
+                        }
                     }
                     DeviceDetailSheet(
                         stat = stat,
@@ -281,10 +317,12 @@ fun CalmBudsApp(
                 if (showSortMerge) {
                     SortAndMergeSheet(
                         stats = devicesSnapshot,
+                        connectedDeviceAddress = headset.deviceAddress.takeIf { headset.isConnected },
                         onSelectSortMode = onSelectSortMode,
                         onMoveDevice = onMoveDevice,
                         onMergeDevices = onMergeDevices,
                         onUnmergeDevice = onUnmergeDevice,
+                        onDeleteDevices = onDeleteDevices,
                         onDismiss = { showSortMerge = false }
                     )
                 }
@@ -371,6 +409,19 @@ fun CalmBudsApp(
                         headset = headset,
                         onFindEarbuds = { showFindEarbuds = true },
                         onDismiss = { showConnectPopup = false }
+                    )
+                }
+
+                newReminderMode?.let { mode ->
+                    CalendarReminderSheet(
+                        initialIsAlarmMode = mode == "alarm",
+                        hasCalendarPermission = calendarState.hasCalendarPermission,
+                        defaultAlarmRingtoneUri = calendarState.defaultAlarmRingtoneUri,
+                        defaultAlarmRingtoneTitle = calendarState.defaultAlarmRingtoneTitle,
+                        onPickAlarmRingtone = onPickAlarmRingtone,
+                        onRequestCalendarPermission = onRequestCalendarPermission,
+                        onSave = onCreateTaskReminder,
+                        onDismiss = { newReminderMode = null }
                     )
                 }
 

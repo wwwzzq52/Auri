@@ -283,7 +283,7 @@ fun HearingTestSheet(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("提示音大小（全量程无限制）", color = CalmColors.TextSecondary, fontSize = 12.sp)
+                        Text("提示音大小（安全全动态范围）", color = CalmColors.TextSecondary, fontSize = 12.sp)
                         Text("$levelPct%", color = CalmColors.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Slider(
@@ -338,7 +338,7 @@ fun HearingTestSheet(
                     }
 
                     Text(
-                        text = "在安静处佩戴耳机，测试期间自动解除最大音量限制，调到刚好能听见提示音即可点击「听见了，下一个」。",
+                        text = "在安静处佩戴耳机，测试上限已设在 -6 dBFS 安全水位；请先将手机音量调至适中，调到刚好能听见提示音即可点击「听见了，下一个」。",
                         color = CalmColors.TextMuted,
                         fontSize = 11.5.sp,
                         lineHeight = 16.sp

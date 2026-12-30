@@ -10,7 +10,8 @@ data class DiscoveredHeadset(
     val majorClass: Int?,      // BluetoothClass.Device.Major.*, null if unknown
     val isAudioDevice: Boolean,
     val bondState: Int,        // BluetoothDevice.BOND_NONE / BOND_BONDING / BOND_BONDED
-    val typeLabel: String      // 经典 / BLE / 双模 / 未知
+    val typeLabel: String,     // 经典 / BLE / 双模 / 未知
+    val deviceClass: Int? = null
 )
 
 /**

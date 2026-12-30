@@ -20,6 +20,8 @@ import com.example.calmbuds.data.HeadsetStatsRepository
 import com.example.calmbuds.data.HeadsetUsageTracker
 import com.example.calmbuds.service.HeadsetPopupListenerService
 import com.example.calmbuds.service.HeadsetPopupWindowManager
+import com.example.calmbuds.service.TaskReminderScheduler
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Listens for Bluetooth headset connection/disconnection and boot events while the app is in
@@ -42,12 +44,10 @@ class HeadsetConnectReceiver : BroadcastReceiver() {
         Log.i("CalmPopup", "HeadsetConnectReceiver onReceive action=$action")
 
         if (action == Intent.ACTION_BOOT_COMPLETED ||
-            action == Intent.ACTION_LOCKED_BOOT_COMPLETED ||
-            action == ACTION_QUICKBOOT_POWERON ||
-            action == ACTION_HTC_QUICKBOOT_POWERON ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED
         ) {
             HeadsetPopupWindowManager.onHeadsetDisconnected(null, appCtx)
+            runCatching { TaskReminderScheduler.rescheduleAllPending(appCtx) }
             armBackgroundListeners(appCtx)
             return
         }
@@ -129,14 +129,18 @@ class HeadsetConnectReceiver : BroadcastReceiver() {
 
         if (decision == ConnectDecision.IGNORE) return
 
-        // Keep cold-started receiver process alive via goAsync() safely inside Android's 10s limit
-        // so the floating overlay / video wallpaper finishes rendering before process freeze.
-        val pendingResult = goAsync()
-        val receiveStartMs = System.currentTimeMillis()
+        // Keep cold-started receiver process alive briefly via deduplicated goAsync()
+        // so concurrent ACL/A2DP/HFP broadcasts never stack 6.5s+ ANR-risking holds.
+        val nowMs = System.currentTimeMillis()
+        val prevHold = lastAsyncHoldMs.get()
+        val shouldHoldAsync = (nowMs - prevHold) > 2000L && lastAsyncHoldMs.compareAndSet(prevHold, nowMs)
+        val pendingResult = if (shouldHoldAsync) goAsync() else null
 
         if (decision == ConnectDecision.IMMEDIATE) {
             triggerConnectActions(appCtx, device, name, address, action)
-            mainHandler.postDelayed({ runCatching { pendingResult.finish() } }, 6500L)
+            pendingResult?.let { pr ->
+                mainHandler.postDelayed({ runCatching { pr.finish() } }, 2200L)
+            }
         } else {
             // Ambiguous BluetoothClass (e.g. UNCATEGORIZED on some TWS chips): verify via Audio HAL
             var fired = false
@@ -154,9 +158,9 @@ class HeadsetConnectReceiver : BroadcastReceiver() {
             mainHandler.postDelayed({ checkAudioHal("T1500") }, 1500L)
             mainHandler.postDelayed({
                 checkAudioHal("T2500")
-                val elapsed = System.currentTimeMillis() - receiveStartMs
-                val remain = if (fired) (7500L - elapsed).coerceIn(1200L, 4500L) else 100L
-                mainHandler.postDelayed({ runCatching { pendingResult.finish() } }, remain)
+                pendingResult?.let { pr ->
+                    mainHandler.postDelayed({ runCatching { pr.finish() } }, if (fired) 900L else 100L)
+                }
             }, 2500L)
         }
     }
@@ -241,15 +245,12 @@ class HeadsetConnectReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private val lastAsyncHoldMs = AtomicLong(0L)
         private const val ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED =
             "android.bluetooth.action.LE_AUDIO_CONNECTION_STATE_CHANGED"
         private const val ACTION_A2DP_ACTIVE_DEVICE_CHANGED =
             "android.bluetooth.a2dp.profile.action.ACTIVE_DEVICE_CHANGED"
         private const val ACTION_HEADSET_ACTIVE_DEVICE_CHANGED =
             "android.bluetooth.headset.profile.action.ACTIVE_DEVICE_CHANGED"
-        private const val ACTION_QUICKBOOT_POWERON =
-            "android.intent.action.QUICKBOOT_POWERON"
-        private const val ACTION_HTC_QUICKBOOT_POWERON =
-            "com.htc.intent.action.QUICKBOOT_POWERON"
     }
 }

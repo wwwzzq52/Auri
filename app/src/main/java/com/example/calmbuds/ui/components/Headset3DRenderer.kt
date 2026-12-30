@@ -7,6 +7,19 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import com.example.calmbuds.model.DeviceIconType
 import kotlin.math.PI
 import kotlin.math.cos
@@ -72,6 +85,9 @@ class Headset3DRenderer(
     private val keyLight = normalize(Vec3(-0.46f, -0.68f, -0.57f))
     private val rimLight = normalize(Vec3(0.66f, -0.25f, 0.70f))
     private val viewDir = Vec3(0f, 0f, -1f)
+    private val halfVec = normalize(Vec3(keyLight.x + viewDir.x, keyLight.y + viewDir.y, keyLight.z + viewDir.z))
+    private var lastShadowW = -1f
+    private var lastShadowH = -1f
 
     fun draw(
         canvas: Canvas,
@@ -86,21 +102,25 @@ class Headset3DRenderer(
         val cy = height * 0.48f + bobOffsetPx
         val scale = minOf(width, height) * 0.37f
 
-        // 1. Soft 3D perspective studio pedestal shadow & subtle orbit ring
+        // 1. Soft 3D perspective studio pedestal shadow & subtle orbit ring (shader cached per size)
         val shadowCy = height * 0.86f
         val shadowRx = minOf(width, height) * 0.31f
         val shadowRy = shadowRx * 0.24f
-        shadowPaint.shader = RadialGradient(
-            cx,
-            shadowCy,
-            shadowRx.coerceAtLeast(1f),
-            intArrayOf(
-                Color.argb(if (darkSurface) 130 else 66, 0, 12, 30),
-                Color.argb(0, 0, 12, 30)
-            ),
-            floatArrayOf(0f, 1f),
-            Shader.TileMode.CLAMP
-        )
+        if (lastShadowW != width || lastShadowH != height || shadowPaint.shader == null) {
+            lastShadowW = width
+            lastShadowH = height
+            shadowPaint.shader = RadialGradient(
+                cx,
+                shadowCy,
+                shadowRx.coerceAtLeast(1f),
+                intArrayOf(
+                    Color.argb(if (darkSurface) 130 else 66, 0, 12, 30),
+                    Color.argb(0, 0, 12, 30)
+                ),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
         canvas.save()
         canvas.scale(1f, shadowRy / shadowRx.coerceAtLeast(1f), cx, shadowCy)
         canvas.drawCircle(cx, shadowCy, shadowRx, shadowPaint)
@@ -111,7 +131,7 @@ class Headset3DRenderer(
         orbitRect.set(cx - shadowRx * 1.08f, shadowCy - shadowRy * 1.08f, cx + shadowRx * 1.08f, shadowCy + shadowRy * 1.08f)
         canvas.drawOval(orbitRect, orbitPaint)
 
-        // 2. Transform, cull, light & depth-sort all 3D mesh triangles
+        // 2. Transform, cull, light & depth-sort all 3D mesh triangles (allocation-free hot loop)
         val yawRad = Math.toRadians(yawDeg.toDouble()).toFloat()
         val pitchRad = Math.toRadians(pitchDeg.toDouble()).toFloat()
         val cyaw = cos(yawRad)
@@ -120,30 +140,35 @@ class Headset3DRenderer(
         val spitch = sin(pitchRad)
         val camDist = 4.2f
 
-        fun transform(v: Vec3): Vec3 {
-            // Rotate around Y (full 360 turntable), then tilt around X (3D camera elevation)
-            val x1 = v.x * cyaw + v.z * syaw
-            val z1 = -v.x * syaw + v.z * cyaw
-            val y2 = v.y * cpitch - z1 * spitch
-            val z2 = v.y * spitch + z1 * cpitch
-            return Vec3(x1, y2, z2)
-        }
-
         visibleList.clear()
         var poolIdx = 0
 
         for (tri in triangles) {
-            val ta = transform(tri.a)
-            val tb = transform(tri.b)
-            val tc = transform(tri.c)
+            val ax = tri.a.x; val ay = tri.a.y; val az = tri.a.z
+            val a1x = ax * cyaw + az * syaw
+            val a1z = -ax * syaw + az * cyaw
+            val tay = ay * cpitch - a1z * spitch
+            val taz = ay * spitch + a1z * cpitch
+
+            val bx = tri.b.x; val by = tri.b.y; val bz = tri.b.z
+            val b1x = bx * cyaw + bz * syaw
+            val b1z = -bx * syaw + bz * cyaw
+            val tby = by * cpitch - b1z * spitch
+            val tbz = by * spitch + b1z * cpitch
+
+            val cx3 = tri.c.x; val cy3 = tri.c.y; val cz3 = tri.c.z
+            val c1x = cx3 * cyaw + cz3 * syaw
+            val c1z = -cx3 * syaw + cz3 * cyaw
+            val tcy = cy3 * cpitch - c1z * spitch
+            val tcz = cy3 * spitch + c1z * cpitch
 
             // Face normal via cross product
-            val ux = tb.x - ta.x
-            val uy = tb.y - ta.y
-            val uz = tb.z - ta.z
-            val vx = tc.x - ta.x
-            val vy = tc.y - ta.y
-            val vz = tc.z - ta.z
+            val ux = b1x - a1x
+            val uy = tby - tay
+            val uz = tbz - taz
+            val vx = c1x - a1x
+            val vy = tcy - tay
+            val vz = tcz - taz
             var nx = uy * vz - uz * vy
             var ny = uz * vx - ux * vz
             var nz = ux * vy - uy * vx
@@ -154,9 +179,9 @@ class Headset3DRenderer(
             nz /= nLen
 
             // Camera looks from (0, 0, -camDist) toward +Z, so front-facing normals have nz < 0
-            val centX = (ta.x + tb.x + tc.x) / 3f
-            val centY = (ta.y + tb.y + tc.y) / 3f
-            val centZ = (ta.z + tb.z + tc.z) / 3f
+            val centX = (a1x + b1x + c1x) / 3f
+            val centY = (tay + tby + tcy) / 3f
+            val centZ = (taz + tbz + tcz) / 3f
             val toCamX = -centX
             val toCamY = -centY
             val toCamZ = -camDist - centZ
@@ -168,10 +193,9 @@ class Headset3DRenderer(
                 nz = -nz
             }
 
-            // Blinn-Phong studio lighting (ambient hemisphere + key diffuse + key specular + cool rim)
+            // Blinn-Phong studio lighting (precomputed halfVec)
             val keyDot = max(0f, nx * keyLight.x + ny * keyLight.y + nz * keyLight.z)
             val rimDot = max(0f, nx * rimLight.x + ny * rimLight.y + nz * rimLight.z)
-            val halfVec = normalize(Vec3(keyLight.x + viewDir.x, keyLight.y + viewDir.y, keyLight.z + viewDir.z))
             val specDot = max(0f, nx * halfVec.x + ny * halfVec.y + nz * halfVec.z)
             val spec = specDot.pow(tri.shininess) * tri.specularStrength
 
@@ -185,17 +209,17 @@ class Headset3DRenderer(
             val b = (tri.baseB * diffuse + specWhite + rimBlueBoost).toInt().coerceIn(0, 255)
 
             // Perspective projection
-            val fA = camDist / (camDist + ta.z).coerceAtLeast(0.8f)
-            val fB = camDist / (camDist + tb.z).coerceAtLeast(0.8f)
-            val fC = camDist / (camDist + tc.z).coerceAtLeast(0.8f)
+            val fA = camDist / (camDist + taz).coerceAtLeast(0.8f)
+            val fB = camDist / (camDist + tbz).coerceAtLeast(0.8f)
+            val fC = camDist / (camDist + tcz).coerceAtLeast(0.8f)
 
             val slot = projectedPool[poolIdx++]
-            slot.x1 = cx + ta.x * scale * fA
-            slot.y1 = cy + ta.y * scale * fA
-            slot.x2 = cx + tb.x * scale * fB
-            slot.y2 = cy + tb.y * scale * fB
-            slot.x3 = cx + tc.x * scale * fC
-            slot.y3 = cy + tc.y * scale * fC
+            slot.x1 = cx + a1x * scale * fA
+            slot.y1 = cy + tay * scale * fA
+            slot.x2 = cx + b1x * scale * fB
+            slot.y2 = cy + tby * scale * fB
+            slot.x3 = cx + c1x * scale * fC
+            slot.y3 = cy + tcy * scale * fC
             slot.depth = centZ
             slot.color = Color.rgb(r, g, b)
             visibleList.add(slot)
@@ -228,8 +252,9 @@ class Headset3DRenderer(
         val out = ArrayList<Tri>(640)
         when (type) {
             DeviceIconType.TWS_CASE -> buildAirPodsCaseMesh(out)
-            DeviceIconType.OVER_EAR, DeviceIconType.GENERIC -> buildOverEarHeadphonesMesh(out)
+            DeviceIconType.OVER_EAR -> buildOverEarHeadphonesMesh(out)
             DeviceIconType.EARBUDS -> buildEarbudsPairMesh(out)
+            DeviceIconType.GENERIC -> buildGenericHeadsetMesh(out)
             DeviceIconType.SPEAKER -> buildSpeakerMesh(out)
         }
         return out
@@ -453,21 +478,193 @@ class Headset3DRenderer(
         }
     }
 
+    /**
+     * Sculpted 3D Neckband / Generic Bluetooth Headset: ergonomic curved metallic collar,
+     * dual control capsules with ice-blue LED accents, and two angled magnetic earbuds.
+     */
+    private fun buildGenericHeadsetMesh(out: MutableList<Tri>) {
+        val arcSegs = 18
+        val tubeSegs = 8
+        val rx = 0.62f
+        val rz = 0.44f
+        val tubeR = 0.068f
+        val collarR = if (darkSurface) 72 else 86
+        val collarG = if (darkSurface) 78 else 94
+        val collarB = if (darkSurface) 94 else 112
+
+        val rings = Array(arcSegs + 1) { i ->
+            // Open U-collar opening toward front (-Z)
+            val theta = (-0.28f + (i.toFloat() / archSpan(arcSegs)) * 1.56f) * PI.toFloat()
+            val cx = cos(theta) * rx
+            val cz = sin(theta) * rz
+            val cy = 0.16f - sin(theta) * 0.18f
+            val ox = cos(theta)
+            val oz = sin(theta)
+            Array(tubeSegs) { j ->
+                val phi = (j.toFloat() / tubeSegs) * (2f * PI.toFloat())
+                val radial = cos(phi) * tubeR
+                val yOff = sin(phi) * tubeR * 1.15f
+                Vec3(cx + ox * radial, cy + yOff, cz + oz * radial)
+            }
+        }
+        for (i in 0 until arcSegs) {
+            for (j in 0 until tubeSegs) {
+                val jn = (j + 1) % tubeSegs
+                val p00 = rings[i][j]
+                val p10 = rings[i + 1][j]
+                val p11 = rings[i + 1][jn]
+                val p01 = rings[i][jn]
+                out.add(Tri(p00, p10, p11, collarR, collarG, collarB, shininess = 32f, specularStrength = 0.48f))
+                out.add(Tri(p00, p11, p01, collarR, collarG, collarB, shininess = 32f, specularStrength = 0.48f))
+            }
+        }
+
+        // Dual front control capsules + glowing LED + angled magnetic earbuds
+        for (side in floatArrayOf(-1f, 1f)) {
+            val capX = side * 0.42f
+            addRoundedBox(
+                out,
+                cx = capX, cy = 0.28f, cz = -0.34f,
+                rx = 0.11f, ry = 0.085f, rz = 0.18f,
+                r = 165, g = 178, b = 198,
+                shininess = 48f, spec = 0.65f
+            )
+            addSphere(
+                out,
+                cx = capX + side * 0.03f, cy = 0.26f, cz = -0.525f,
+                rx = 0.035f, ry = 0.035f, rz = 0.02f,
+                r = 72, g = 195, b = 255,
+                rings = 5, segs = 8,
+                shininess = 46f, spec = 0.72f
+            )
+            // Short cable stem dropping down to angled magnetic earbud
+            addCylinder(
+                out,
+                cx = capX * 0.78f, yTop = -0.18f, yBot = 0.24f, cz = -0.30f,
+                radiusTop = 0.028f, radiusBot = 0.026f,
+                r = 120, g = 132, b = 152,
+                segs = 8, shininess = 28f, spec = 0.40f
+            )
+            // Sculpted earbud pod
+            addSphere(
+                out,
+                cx = capX * 0.66f, cy = -0.24f, cz = -0.28f,
+                rx = 0.16f, ry = 0.14f, rz = 0.15f,
+                r = if (darkSurface) 225 else 242,
+                g = if (darkSurface) 232 else 246,
+                b = if (darkSurface) 244 else 252,
+                rings = 7, segs = 12,
+                shininess = 44f, spec = 0.62f
+            )
+            // Dark silicone ear tip
+            addSphere(
+                out,
+                cx = capX * 0.44f, cy = -0.26f, cz = -0.34f,
+                rx = 0.08f, ry = 0.09f, rz = 0.09f,
+                r = 46, g = 52, b = 64,
+                rings = 5, segs = 8,
+                shininess = 14f, spec = 0.18f
+            )
+        }
+    }
+
+    private fun archSpan(segs: Int): Float = segs.toFloat().coerceAtLeast(1f)
+
+    /**
+     * Sculpted 3D Hi-Fi / HomePod-style Smart Bluetooth Speaker:
+     * beveled acoustic fabric barrel, glowing cyan-violet top touch ring, front woofer & tweeter
+     * drivers with brushed metallic surrounds, and sleek aluminum pedestal base.
+     */
     private fun buildSpeakerMesh(out: MutableList<Tri>) {
+        val bodyR = if (darkSurface) 62 else 74
+        val bodyG = if (darkSurface) 68 else 82
+        val bodyB = if (darkSurface) 82 else 98
+
+        // Beveled rounded acoustic mesh barrel
+        addRoundedBox(
+            out,
+            cx = 0f, cy = 0.02f, cz = 0f,
+            rx = 0.56f, ry = 0.60f, rz = 0.50f,
+            r = bodyR, g = bodyG, b = bodyB,
+            shininess = 18f, spec = 0.28f
+        )
+        // Brushed aluminum pedestal foot
         addCylinder(
             out,
-            cx = 0f, yTop = -0.58f, yBot = 0.58f, cz = 0f,
-            radiusTop = 0.44f, radiusBot = 0.44f,
-            r = 70, g = 76, b = 88,
-            segs = 16, shininess = 26f, spec = 0.35f
+            cx = 0f, yTop = 0.58f, yBot = 0.66f, cz = 0f,
+            radiusTop = 0.40f, radiusBot = 0.46f,
+            r = 165, g = 174, b = 188,
+            segs = 16, shininess = 56f, spec = 0.72f
+        )
+        // Glossy top control deck
+        addSphere(
+            out,
+            cx = 0f, cy = -0.57f, cz = 0f,
+            rx = 0.44f, ry = 0.07f, rz = 0.40f,
+            r = 36, g = 40, b = 50,
+            rings = 5, segs = 14,
+            shininess = 52f, spec = 0.70f
+        )
+        // Glowing cyan-violet touch halo recessed on top
+        addSphere(
+            out,
+            cx = 0f, cy = -0.605f, cz = 0f,
+            rx = 0.26f, ry = 0.038f, rz = 0.23f,
+            r = 68, g = 198, b = 255,
+            rings = 5, segs = 14,
+            shininess = 60f, spec = 0.80f
         )
         addSphere(
             out,
-            cx = 0f, cy = -0.56f, cz = 0f,
-            rx = 0.43f, ry = 0.08f, rz = 0.43f,
-            r = 58, g = 148, b = 255,
+            cx = 0f, cy = -0.618f, cz = 0f,
+            rx = 0.14f, ry = 0.026f, rz = 0.12f,
+            r = 160, g = 128, b = 255,
+            rings = 4, segs = 12,
+            shininess = 60f, spec = 0.80f
+        )
+
+        // Front metallic woofer surround ring + deep recessed acoustic cone
+        addSphere(
+            out,
+            cx = 0f, cy = 0.18f, cz = -0.47f,
+            rx = 0.31f, ry = 0.31f, rz = 0.07f,
+            r = 178, g = 188, b = 204,
+            rings = 6, segs = 16,
+            shininess = 58f, spec = 0.76f
+        )
+        addSphere(
+            out,
+            cx = 0f, cy = 0.18f, cz = -0.50f,
+            rx = 0.23f, ry = 0.23f, rz = 0.06f,
+            r = 32, g = 36, b = 46,
+            rings = 6, segs = 14,
+            shininess = 24f, spec = 0.34f
+        )
+        addSphere(
+            out,
+            cx = 0f, cy = 0.18f, cz = -0.525f,
+            rx = 0.09f, ry = 0.09f, rz = 0.045f,
+            r = 88, g = 142, b = 230,
+            rings = 5, segs = 12,
+            shininess = 52f, spec = 0.70f
+        )
+
+        // Upper front tweeter driver
+        addSphere(
+            out,
+            cx = 0f, cy = -0.26f, cz = -0.47f,
+            rx = 0.14f, ry = 0.14f, rz = 0.055f,
+            r = 172, g = 182, b = 198,
             rings = 5, segs = 14,
-            shininess = 48f, spec = 0.65f
+            shininess = 56f, spec = 0.72f
+        )
+        addSphere(
+            out,
+            cx = 0f, cy = -0.26f, cz = -0.495f,
+            rx = 0.085f, ry = 0.085f, rz = 0.04f,
+            r = 34, g = 38, b = 48,
+            rings = 5, segs = 10,
+            shininess = 22f, spec = 0.30f
         )
     }
 
@@ -628,6 +825,63 @@ class Headset3DRenderer(
             out.add(Tri(topRing[j], botRing[jn], botRing[j], r, g, b, shininess, spec))
             out.add(Tri(topCenter, topRing[jn], topRing[j], r, g, b, shininess, spec))
             out.add(Tri(botCenter, botRing[j], botRing[jn], r, g, b, shininess, spec))
+        }
+    }
+}
+
+/**
+ * Reusable Compose 3D turntable showcasing any of the 5 Bluetooth audio device types
+ * (盒装无线 / 头戴式 / 双耳塞 / 通用耳机 / 音响) with smooth volumetric Blinn-Phong lighting.
+ */
+@Composable
+fun Device3DTurntable(
+    type: DeviceIconType,
+    darkSurface: Boolean,
+    animateRotation: Boolean,
+    extraYawDeg: Float = 0f,
+    modifier: Modifier = Modifier
+) {
+    val renderer = remember(type, darkSurface) { Headset3DRenderer(type, darkSurface) }
+    val yawDeg: Float
+    val bobPx: Float
+
+    if (animateRotation) {
+        val spin = rememberInfiniteTransition(label = "device_3d_spin")
+        val animYaw by spin.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 8200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "device_3d_yaw"
+        )
+        val animBob by spin.animateFloat(
+            initialValue = -3.5f,
+            targetValue = 3.5f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2600, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "device_3d_bob"
+        )
+        yawDeg = (animYaw + extraYawDeg) % 360f
+        bobPx = animBob
+    } else {
+        yawDeg = (32f + extraYawDeg) % 360f
+        bobPx = 0f
+    }
+
+    Canvas(modifier = modifier) {
+        drawIntoCanvas { canvas ->
+            renderer.draw(
+                canvas = canvas.nativeCanvas,
+                width = size.width,
+                height = size.height,
+                yawDeg = yawDeg,
+                pitchDeg = 14f,
+                bobOffsetPx = bobPx
+            )
         }
     }
 }

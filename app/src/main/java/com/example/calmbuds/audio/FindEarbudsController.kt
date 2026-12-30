@@ -284,6 +284,9 @@ class FindEarbudsController(context: Context) {
     private var ringing = false
 
     @Volatile
+    private var sessionToken: Long = 0L
+
+    @Volatile
     private var currentChannel = FindEarbudsChannel.BOTH
 
     private var ringJob: Job? = null
@@ -393,9 +396,10 @@ class FindEarbudsController(context: Context) {
             return
         }
 
+        val myToken = ++sessionToken
         ringing = true
         isRingingGlobally = true
-        EqualizerManager.getInstance(appContext).setTemporarilyBypassed(true)
+        EqualizerManager.getInstance(appContext).setTemporarilyBypassed(BYPASS_REASON, true)
 
         val am = audioManager
         val maxVol = am?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
@@ -420,16 +424,18 @@ class FindEarbudsController(context: Context) {
             val routedOk = runCatching { track.setPreferredDevice(btSink) }.getOrDefault(false)
             if (!routedOk) {
                 runCatching { track.release() }
-                ringing = false
-                isRingingGlobally = false
-                restoreSavedVolume()
-                EqualizerManager.getInstance(appContext).setTemporarilyBypassed(false)
-                _uiState.update {
-                    it.copy(
-                        isRinging = false,
-                        ringRampProgress = 0f,
-                        statusNote = "无法锁定蓝牙耳机音频通道，为避免手机扬声器发声已取消响铃。"
-                    )
+                if (myToken == sessionToken) {
+                    ringing = false
+                    isRingingGlobally = false
+                    restoreSavedVolume()
+                    EqualizerManager.getInstance(appContext).setTemporarilyBypassed(BYPASS_REASON, false)
+                    _uiState.update {
+                        it.copy(
+                            isRinging = false,
+                            ringRampProgress = 0f,
+                            statusNote = "无法锁定蓝牙耳机音频通道，为避免手机扬声器发声已取消响铃。"
+                        )
+                    }
                 }
                 return@launch
             }
@@ -444,7 +450,7 @@ class FindEarbudsController(context: Context) {
             track.play()
 
             try {
-                while (isActive && ringing) {
+                while (isActive && ringing && myToken == sessionToken) {
                     val tSecNow = totalFrame.toDouble() / sr
                     // Guard against mid-ring Bluetooth disconnect -> immediately stop so phone never plays!
                     if (tSecNow - lastUiReportSec >= 0.35) {
@@ -505,31 +511,34 @@ class FindEarbudsController(context: Context) {
                     track.write(stereoPcm, 0, stereoPcm.size)
                 }
             } finally {
-                ringing = false
-                isRingingGlobally = false
                 runCatching { track.stop() }
                 track.release()
-                restoreSavedVolume()
-                EqualizerManager.getInstance(appContext).setTemporarilyBypassed(false)
-                SafeVolumeGuard.getInstance(appContext).refreshStateOnly()
-                _uiState.update {
-                    it.copy(
-                        isRinging = false,
-                        ringRampProgress = 0f,
-                        statusNote = "已停止响铃并恢复原音量。铃声仅在耳机端播放，不会由手机外放。"
-                    )
+                if (myToken == sessionToken) {
+                    ringing = false
+                    isRingingGlobally = false
+                    restoreSavedVolume()
+                    EqualizerManager.getInstance(appContext).setTemporarilyBypassed(BYPASS_REASON, false)
+                    SafeVolumeGuard.getInstance(appContext).refreshStateOnly()
+                    _uiState.update {
+                        it.copy(
+                            isRinging = false,
+                            ringRampProgress = 0f,
+                            statusNote = "已停止响铃并恢复原音量。铃声仅在耳机端播放，不会由手机外放。"
+                        )
+                    }
                 }
             }
         }
     }
 
     fun stopRing() {
+        sessionToken++
         ringing = false
         isRingingGlobally = false
         ringJob?.cancel()
         ringJob = null
         restoreSavedVolume()
-        EqualizerManager.getInstance(appContext).setTemporarilyBypassed(false)
+        EqualizerManager.getInstance(appContext).setTemporarilyBypassed(BYPASS_REASON, false)
         SafeVolumeGuard.getInstance(appContext).refreshStateOnly()
         _uiState.update { it.copy(isRinging = false, ringRampProgress = 0f) }
     }
@@ -807,6 +816,7 @@ class FindEarbudsController(context: Context) {
     }
 
     companion object {
+        private const val BYPASS_REASON = "FIND_EARBUDS"
         private const val RAMP_DURATION_SEC = 10.0
 
         @Volatile

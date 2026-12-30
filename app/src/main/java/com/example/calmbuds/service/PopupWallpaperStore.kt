@@ -3,6 +3,8 @@ package com.example.calmbuds.service
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -48,7 +50,6 @@ object PopupWallpaperStore {
     private const val VIDEO_FILE_NAME = "popup_wallpaper.mp4"
 
     const val MAX_VIDEO_DURATION_MS = 8_000L
-    private const val MAX_RAW_FALLBACK_BYTES = 40L * 1024L * 1024L
 
     private val _state = MutableStateFlow(PopupWallpaperState())
     val state: StateFlow<PopupWallpaperState> = _state.asStateFlow()
@@ -138,15 +139,18 @@ object PopupWallpaperStore {
                 decoded
             }
 
+            // Respect EXIF orientation so vertical phone photos render upright
+            val oriented = applyExifOrientation(appCtx, uri, scaled)
+
             // Delete old video file when switching to image
             val oldVid = videoFile(appCtx)
             if (oldVid.exists()) oldVid.delete()
 
             val outFile = imageFile(appCtx)
             FileOutputStream(outFile).use { fos ->
-                scaled.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+                oriented.compress(Bitmap.CompressFormat.JPEG, 88, fos)
             }
-            cachedBitmap = scaled
+            cachedBitmap = oriented
             appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString(KEY_MEDIA_TYPE, PopupWallpaperMediaType.IMAGE.name)
                 .putLong(KEY_VIDEO_DUR_MS, 0L)
@@ -166,31 +170,14 @@ object PopupWallpaperStore {
 
     fun saveVideoFromUri(context: Context, uri: Uri): Boolean {
         val appCtx = context.applicationContext
-        val tempRaw = File(appCtx.cacheDir, "popup_vid_raw_tmp.mp4")
         val tempTrim = File(appCtx.cacheDir, "popup_vid_trim_tmp.mp4")
         return try {
-            // 1. Copy input stream to private temp file (bounded to prevent OOM/disk exhaustion)
-            var copiedBytes = 0L
-            appCtx.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(tempRaw).use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        copiedBytes += n
-                        if (copiedBytes > MAX_RAW_FALLBACK_BYTES) break
-                        out.write(buf, 0, n)
-                    }
-                }
-            } ?: return false
-            if (!tempRaw.exists() || tempRaw.length() <= 0L) return false
-
-            // 2. Inspect source duration & extract first frame for instant thumbnail
+            // 1. Inspect source duration & extract first frame directly from URI (zero full-file copy)
             var srcDurMs = MAX_VIDEO_DURATION_MS
             var thumbBmp: Bitmap? = null
             val retriever = MediaMetadataRetriever()
             try {
-                retriever.setDataSource(tempRaw.absolutePath)
+                retriever.setDataSource(appCtx, uri)
                 srcDurMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                     ?.toLongOrNull()
                     ?.coerceAtLeast(500L)
@@ -202,13 +189,17 @@ object PopupWallpaperStore {
                 runCatching { retriever.release() }
             }
 
-            // 3. Losslessly trim & strip audio track to <= 8 seconds via Android MediaExtractor + MediaMuxer
-            val trimmedOk = trimVideoToMaxDuration(tempRaw, tempTrim, MAX_VIDEO_DURATION_MS)
-            val finalSrc = if (trimmedOk && tempTrim.exists() && tempTrim.length() > 1024L) tempTrim else tempRaw
+            // 2. Losslessly stream-trim ONLY the video track (muted) to <= 8s directly from ContentResolver URI
+            //    so arbitrarily large 4K gallery videos never get byte-truncated into corrupt MP4 files!
+            val trimmedOk = trimVideoToMaxDuration(appCtx, uri, tempTrim, MAX_VIDEO_DURATION_MS)
+            if (!trimmedOk || !tempTrim.exists() || tempTrim.length() <= 1024L) {
+                Log.w(TAG, "Video trim failed — refusing to save broken MP4")
+                return false
+            }
             val outVid = videoFile(appCtx)
-            finalSrc.copyTo(outVid, overwrite = true)
+            tempTrim.copyTo(outVid, overwrite = true)
 
-            // 4. Save instant first-frame JPEG thumbnail for Settings card & zero-flash initial render
+            // 3. Save instant first-frame JPEG thumbnail for Settings card & zero-flash initial render
             if (thumbBmp != null) {
                 val maxDim = 960
                 val scaled = if (thumbBmp.width > maxDim || thumbBmp.height > maxDim) {
@@ -242,13 +233,12 @@ object PopupWallpaperStore {
                     version = System.currentTimeMillis()
                 )
             }
-            Log.i(TAG, "Saved video popup wallpaper: trimmed=$trimmedOk dur=${effectiveDurMs}ms size=${outVid.length()}")
+            Log.i(TAG, "Saved video popup wallpaper: dur=${effectiveDurMs}ms size=${outVid.length()}")
             true
         } catch (e: Throwable) {
             Log.e(TAG, "Failed to save video wallpaper", e)
             false
         } finally {
-            runCatching { tempRaw.delete() }
             runCatching { tempTrim.delete() }
         }
     }
@@ -256,11 +246,16 @@ object PopupWallpaperStore {
     /**
      * Lossless container remux of ONLY the video track (muted) capped at [maxDurationMs] (8s).
      */
-    private fun trimVideoToMaxDuration(srcFile: File, dstFile: File, maxDurationMs: Long): Boolean {
+    private fun trimVideoToMaxDuration(
+        appCtx: Context,
+        srcUri: Uri,
+        dstFile: File,
+        maxDurationMs: Long
+    ): Boolean {
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
         return try {
-            extractor.setDataSource(srcFile.absolutePath)
+            extractor.setDataSource(appCtx, srcUri, null)
             var videoTrackIndex = -1
             var videoFormat: MediaFormat? = null
             for (i in 0 until extractor.trackCount) {
@@ -379,6 +374,34 @@ object PopupWallpaperStore {
             .putFloat(KEY_DIM_ALPHA, clamped)
             .apply()
         _state.update { it.copy(dimAlpha = clamped) }
+    }
+
+    private fun applyExifOrientation(appCtx: Context, uri: Uri, src: Bitmap): Bitmap {
+        val orientation = runCatching {
+            appCtx.contentResolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.postRotate(90f); matrix.postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.postRotate(270f); matrix.postScale(-1f, 1f) }
+            else -> return src
+        }
+        return runCatching {
+            Bitmap.createBitmap(src, 0, 0, src.width, src.height, matrix, true).also { rotated ->
+                if (rotated !== src) src.recycle()
+            }
+        }.getOrDefault(src)
     }
 
     private fun imageFile(appCtx: Context): File = File(appCtx.filesDir, IMAGE_FILE_NAME)

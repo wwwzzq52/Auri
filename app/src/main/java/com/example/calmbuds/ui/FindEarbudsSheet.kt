@@ -1,5 +1,6 @@
 package com.example.calmbuds.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,9 +14,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -28,13 +34,16 @@ import com.example.calmbuds.ui.components.GlassButton
 import com.example.calmbuds.ui.components.GlassButtonTone
 import com.example.calmbuds.ui.components.GlassCard
 import com.example.calmbuds.ui.components.GlassSlidingSegmentedControl
+import com.example.calmbuds.ui.components.IosInsetDivider
 import com.example.calmbuds.ui.components.RubberBandBottomSheet
 import com.example.calmbuds.ui.theme.CalmColors
+import com.example.calmbuds.util.MapNavigationHelper
 import kotlin.math.roundToInt
 
 /**
  * Clean, map-first Find Earbuds sheet:
- * 1. Top: Embedded street map + prominent lost/last-known address + navigation button.
+ * 1. Top: Embedded GCJ-02/WGS-84 auto-aligned street map + last-known address + China map picker
+ *    supporting 高德地图 / 百度地图 / 腾讯地图 / 华为花瓣地图 / universal geo: chooser.
  * 2. Bottom: Earbuds-only progressive chime (Left / Both / Right) that starts gentle and ramps up.
  */
 @Composable
@@ -54,7 +63,10 @@ fun FindEarbudsSheet(
         onDispose { onStopRadar() }
     }
 
+    val context = LocalContext.current
     val devName = headset.deviceName ?: "蓝牙耳机"
+    val installedMaps = remember(context) { MapNavigationHelper.getInstalledMapApps(context) }
+    var showMapPicker by remember { mutableStateOf(false) }
 
     RubberBandBottomSheet(
         onDismiss = {
@@ -137,12 +149,62 @@ fun FindEarbudsSheet(
                         )
                     } else if (findState.latitude != null && findState.longitude != null) {
                         GlassButton(
-                            text = "去地图导航",
-                            onClick = { onOpenExternalMap(findState.latitude, findState.longitude, devName) },
+                            text = if (showMapPicker) "收起地图列表" else "去地图导航（支持高德/百度/腾讯/花瓣）",
+                            onClick = {
+                                if (installedMaps.size <= 1) {
+                                    onOpenExternalMap(findState.latitude, findState.longitude, devName)
+                                } else {
+                                    showMapPicker = !showMapPicker
+                                }
+                            },
                             tone = GlassButtonTone.NEUTRAL,
                             compact = true,
                             modifier = Modifier.fillMaxWidth()
                         )
+
+                        if (showMapPicker) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp)
+                            ) {
+                                installedMaps.forEachIndexed { idx, mapApp ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                MapNavigationHelper.launchMap(
+                                                    context = context,
+                                                    app = mapApp,
+                                                    wgsLat = findState.latitude,
+                                                    wgsLng = findState.longitude,
+                                                    label = devName
+                                                )
+                                                showMapPicker = false
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = mapApp.displayName,
+                                            color = CalmColors.TextPrimary,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            text = "${mapApp.coordLabel} →",
+                                            color = CalmColors.AccentBlue,
+                                            fontSize = 11.5.sp
+                                        )
+                                    }
+                                    if (idx < installedMaps.lastIndex) {
+                                        IosInsetDivider(indentStart = 10.dp)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -44,7 +44,10 @@ object BluetoothAudioClassifier {
         "ea", "buds", "pods", "air", "tws", "ear", "headset", "headphone",
         "lenovo", "thinkplus", "livepods", "fanbiya", "sony", "wh-", "wf-",
         "bose", "jbl", "edifier", "qcy", "baseus", "enco", "freebuds",
-        "xiaomi", "redmi", "sound", "audio", "pro", "max", "mini", "耳机", "音箱"
+        "xiaomi", "redmi", "sound", "audio", "pro", "max", "mini", "耳机", "音箱",
+        "音响", "speaker", "soundbar", "homepod", "marshall", "sonos", "harman",
+        "beosound", "soundlink", "flip", "charge", "pulse", "clip", "xtreme",
+        "srs-", "小爱", "天猫精灵", "小度", "neckband", "颈挂", "挂脖", "bullets", "wi-"
     )
 
     /**

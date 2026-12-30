@@ -14,12 +14,17 @@ import com.example.calmbuds.model.EQ_BAND_SPECS
 import com.example.calmbuds.model.EqPreset
 import com.example.calmbuds.model.EqUiState
 import com.example.calmbuds.model.HearingProfile
-import com.example.calmbuds.model.NoiseScene
 import com.example.calmbuds.model.SpatialAudioMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
@@ -38,10 +43,7 @@ class AdaptiveEqController(
 ) {
     private var processor: DynamicsProcessing? = null
     private var fallbackEq: Equalizer? = null
-    private var lastScene: NoiseScene? = null
     private var engineMode: Mode = Mode.OFF
-
-    private var baseManualGains: FloatArray = FloatArray(5) { 0f }
 
     private enum class Mode {
         OFF,
@@ -63,7 +65,8 @@ class AdaptiveEqController(
     fun applyFittedStereoCurve(
         curve: RbjPeqCurveFitter.FittedStereoCurve,
         channelBalance: Float,
-        enabled: Boolean
+        enabled: Boolean,
+        extraAttenuationDb: Float = 0f
     ) {
         if (!enabled) {
             release()
@@ -92,12 +95,13 @@ class AdaptiveEqController(
                     }
                 }
 
-                // Pure digital anti-clipping (-G_max) + non-boosting balance attenuation (up to -12 dB)
+                // Pure digital anti-clipping (-G_max) + non-boosting balance attenuation + hard safety clamp
                 val bal = channelBalance.coerceIn(-1f, 1f)
                 val leftBalAtten = if (bal > 0f) -bal * 12f else 0f
                 val rightBalAtten = if (bal < 0f) bal * 12f else 0f
-                val leftInGain = (curve.preAmpCutDb + leftBalAtten).coerceIn(-24f, 0f)
-                val rightInGain = (curve.preAmpCutDb + rightBalAtten).coerceIn(-24f, 0f)
+                val safetyCut = extraAttenuationDb.coerceIn(-36f, 0f)
+                val leftInGain = (curve.preAmpCutDb + leftBalAtten + safetyCut).coerceIn(-36f, 0f)
+                val rightInGain = (curve.preAmpCutDb + rightBalAtten + safetyCut).coerceIn(-36f, 0f)
 
                 val limiter = DynamicsProcessing.Limiter(
                     true,     // inUse
@@ -129,31 +133,8 @@ class AdaptiveEqController(
         }
     }
 
-    /** Legacy scene helper used by optional NoiseAssistService. */
-    fun applyScene(scene: NoiseScene, enabled: Boolean) {
-        if (!enabled) {
-            release()
-            return
-        }
-        if (lastScene == scene && engineMode == Mode.DYNAMICS_PROCESSING) return
-        lastScene = scene
-        val delta = when (scene) {
-            NoiseScene.QUIET -> floatArrayOf(0f, 0f, 0f, 0f, 0f)
-            NoiseScene.COMMUTE -> floatArrayOf(-1.0f, 0.5f, 1.5f, 2.0f, 0.5f)
-            NoiseScene.LOUD -> floatArrayOf(-2.0f, 0.5f, 2.5f, 3.0f, 1.0f)
-        }
-        val curve = RbjPeqCurveFitter.fitStereoCurve(
-            userBands5Db = baseManualGains,
-            autoEqProfile = AutoEqProfile.NONE,
-            spatialMode = SpatialAudioMode.OFF,
-            systemSpatialActive = false,
-            hearingProfile = HearingProfile(),
-            adaptiveSceneDelta5Db = delta
-        )
-        applyFittedStereoCurve(curve, channelBalance = 0f, enabled = true)
-    }
-
     fun isUsingDynamicsProcessing(): Boolean = engineMode == Mode.DYNAMICS_PROCESSING
+    fun isUnsupported(): Boolean = engineMode == Mode.UNSUPPORTED
 
     fun statusText(): String = when (engineMode) {
         Mode.DYNAMICS_PROCESSING -> "64 段 RBJ PEQ · Limiter -0.5dB"
@@ -173,7 +154,6 @@ class AdaptiveEqController(
         }
         processor = null
         fallbackEq = null
-        lastScene = null
         engineMode = Mode.OFF
     }
 
@@ -274,10 +254,15 @@ class EqualizerManager private constructor(context: Context) {
 
     private val sessionControllers = ConcurrentHashMap<Int, AdaptiveEqController>()
     private val sessionPackages = ConcurrentHashMap<Int, String>()
+    private val sessionOpenedAtMs = ConcurrentHashMap<Int, Long>()
     private var globalFallbackController: AdaptiveEqController? = null
 
+    private val applyScope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+    private var debouncedApplyJob: Job? = null
+    private val bypassLock = Any()
+    private val bypassReasons = mutableSetOf<String>()
     @Volatile
-    private var temporarilyBypassed = false
+    private var safetyAttenuationDb: Float = 0f
     private var sessionReceiverRegistered = false
 
     private val _uiState = MutableStateFlow(loadInitialState())
@@ -292,12 +277,14 @@ class EqualizerManager private constructor(context: Context) {
             when (intent.action) {
                 AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION -> {
                     sessionPackages[sessionId] = pkg
+                    sessionOpenedAtMs[sessionId] = System.currentTimeMillis()
                     val ctrl = sessionControllers.computeIfAbsent(sessionId) { AdaptiveEqController(it) }
-                    applyCurrentToController(ctrl)
+                    applyScope.launch { applyCurrentToController(ctrl) }
                     refreshSessionStatus()
                 }
                 AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION -> {
                     sessionPackages.remove(sessionId)
+                    sessionOpenedAtMs.remove(sessionId)
                     sessionControllers.remove(sessionId)?.release()
                     refreshSessionStatus()
                 }
@@ -308,7 +295,7 @@ class EqualizerManager private constructor(context: Context) {
     init {
         registerSessionListener()
         refreshSystemAccessibilityFlags()
-        applyAll()
+        scheduleApply(immediate = true)
     }
 
     private fun registerSessionListener() {
@@ -329,13 +316,30 @@ class EqualizerManager private constructor(context: Context) {
     }
 
     /**
-     * Temporarily releases global session 0 effect while single-ear tools (Acoustic Cleaner,
-     * Find Earbuds, Hearing Test) are actively running so stereo separation stays 100% pure.
+     * Reference-counted temporary bypass while single-ear tools (Acoustic Cleaner,
+     * Find Earbuds, Hearing Test) are actively running so overlapping transitions never
+     * accidentally re-enable cross-channel processing early.
      */
-    fun setTemporarilyBypassed(bypassed: Boolean) {
-        if (temporarilyBypassed == bypassed) return
-        temporarilyBypassed = bypassed
-        applyAll()
+    fun setTemporarilyBypassed(reason: String, bypassed: Boolean) {
+        val changed = synchronized(bypassLock) {
+            if (bypassed) bypassReasons.add(reason) else bypassReasons.remove(reason)
+        }
+        if (changed) scheduleApply(immediate = true)
+    }
+
+    /**
+     * Immediate digital safety attenuation (up to -36 dB) driven by SafeVolumeGuard whenever
+     * hardware volume briefly climbs past the user's ceiling before setStreamVolume snaps it back.
+     */
+    fun setSafetyAttenuationDb(attenuationDb: Float) {
+        val clamped = attenuationDb.coerceIn(-36f, 0f)
+        if (abs(safetyAttenuationDb - clamped) < 0.1f) return
+        safetyAttenuationDb = clamped
+        scheduleApply(immediate = true)
+    }
+
+    private fun isTemporarilyBypassed(): Boolean = synchronized(bypassLock) {
+        bypassReasons.isNotEmpty()
     }
 
     fun refreshSystemAccessibilityFlags() {
@@ -352,13 +356,13 @@ class EqualizerManager private constructor(context: Context) {
         val gains = preset.gainsDb.toList()
         _uiState.update { it.copy(preset = preset, bandGainsDb = gains) }
         saveState()
-        applyAll()
+        scheduleApply(immediate = true)
     }
 
     fun selectAutoEqProfile(profile: AutoEqProfile) {
         _uiState.update { it.copy(autoEqProfile = profile) }
         saveState()
-        applyAll()
+        scheduleApply(immediate = true)
     }
 
     fun setBandGain(bandIndex: Int, gainDb: Float) {
@@ -368,7 +372,7 @@ class EqualizerManager private constructor(context: Context) {
         updated[bandIndex] = clamped
         _uiState.update { it.copy(preset = EqPreset.CUSTOM, bandGainsDb = updated) }
         saveState()
-        applyAll()
+        scheduleApply(immediate = false)
     }
 
     fun setChannelBalance(balance: Float) {
@@ -376,25 +380,25 @@ class EqualizerManager private constructor(context: Context) {
         val snapped = if (abs(clamped) < 0.04f) 0f else clamped
         _uiState.update { it.copy(channelBalance = snapped) }
         saveState()
-        applyAll()
+        scheduleApply(immediate = false)
     }
 
     fun setGlobalFallbackEnabled(enabled: Boolean) {
         _uiState.update { it.copy(globalFallbackEnabled = enabled) }
         saveState()
-        applyAll()
+        scheduleApply(immediate = true)
     }
 
     fun setEnabled(enabled: Boolean) {
         _uiState.update { it.copy(enabled = enabled) }
         saveState()
-        applyAll()
+        scheduleApply(immediate = true)
     }
 
     fun updateHearingProfile(profile: HearingProfile) {
         _uiState.update { it.copy(hearingProfile = profile) }
         saveState()
-        applyAll()
+        scheduleApply(immediate = true)
     }
 
     fun setSpatialMode(mode: SpatialAudioMode, systemSpatialActive: Boolean) {
@@ -402,21 +406,58 @@ class EqualizerManager private constructor(context: Context) {
             it.copy(spatialMode = mode, systemSpatialActive = systemSpatialActive)
         }
         saveState()
-        applyAll()
+        scheduleApply(immediate = true)
     }
 
     fun updateSystemSpatialActive(active: Boolean) {
         if (_uiState.value.systemSpatialActive == active) return
         _uiState.update { it.copy(systemSpatialActive = active) }
-        applyAll()
+        scheduleApply(immediate = true)
+    }
+
+    private fun scheduleApply(immediate: Boolean) {
+        debouncedApplyJob?.cancel()
+        debouncedApplyJob = applyScope.launch {
+            if (!immediate) delay(35L)
+            applyAll()
+        }
+    }
+
+    private fun isEffectivelyFlat(state: EqUiState): Boolean {
+        val hasManualEq = state.enabled && (
+            state.bandGainsDb.any { abs(it) >= 0.05f } || state.autoEqProfile != AutoEqProfile.NONE
+            )
+        val hasHearing = state.hearingProfile.compensationEnabled &&
+            state.hearingProfile.isCalibrated &&
+            state.hearingProfile.strengthPercent > 0
+        val hasBalance = abs(state.channelBalance) >= 0.04f
+        val hasSpatial = state.spatialMode != SpatialAudioMode.OFF
+        val hasSafetyCut = safetyAttenuationDb < -0.1f
+        return !hasManualEq && !hasHearing && !hasBalance && !hasSpatial && !hasSafetyCut
     }
 
     private fun shouldEngineRun(state: EqUiState): Boolean {
-        if (temporarilyBypassed) return false
-        val hasHearing = state.hearingProfile.compensationEnabled && state.hearingProfile.isCalibrated
-        val hasBalance = abs(state.channelBalance) >= 0.04f
-        val hasSpatial = state.spatialMode != SpatialAudioMode.OFF
-        return state.enabled || hasHearing || hasBalance || hasSpatial
+        if (isTemporarilyBypassed()) return false
+        return !isEffectivelyFlat(state)
+    }
+
+    private fun pruneDeadSessionsIfNeeded() {
+        val am = appContext.getSystemService(android.media.AudioManager::class.java)
+        val isPlaying = runCatching { am?.isMusicActive == true }.getOrDefault(false)
+        val now = System.currentTimeMillis()
+        val toRemove = ArrayList<Int>()
+        sessionControllers.forEach { (id, ctrl) ->
+            val openedAt = sessionOpenedAtMs[id] ?: now
+            val staleIdle = !isPlaying && (now - openedAt) > 30L * 60L * 1000L
+            if (ctrl.isUnsupported() || staleIdle) {
+                toRemove.add(id)
+            }
+        }
+        toRemove.forEach { id ->
+            sessionPackages.remove(id)
+            sessionOpenedAtMs.remove(id)
+            sessionControllers.remove(id)?.release()
+        }
     }
 
     private fun buildCurrentCurve(state: EqUiState): RbjPeqCurveFitter.FittedStereoCurve {
@@ -435,24 +476,26 @@ class EqualizerManager private constructor(context: Context) {
         val state = _uiState.value
         val active = shouldEngineRun(state)
         val curve = buildCurrentCurve(state)
-        ctrl.applyFittedStereoCurve(curve, state.channelBalance, active)
+        ctrl.applyFittedStereoCurve(curve, state.channelBalance, active, safetyAttenuationDb)
     }
 
     private fun applyAll() {
+        pruneDeadSessionsIfNeeded()
         val state = _uiState.value
         val active = shouldEngineRun(state)
         val curve = buildCurrentCurve(state)
+        val safetyCut = safetyAttenuationDb
 
         // Apply to every dynamically bound third-party player session
         sessionControllers.values.forEach { ctrl ->
-            ctrl.applyFittedStereoCurve(curve, state.channelBalance, active)
+            ctrl.applyFittedStereoCurve(curve, state.channelBalance, active, safetyCut)
         }
 
         // Apply or release optional session 0 global compatibility fallback
         val useGlobal = active && state.globalFallbackEnabled && sessionControllers.isEmpty()
         if (useGlobal) {
             val g = globalFallbackController ?: AdaptiveEqController(0).also { globalFallbackController = it }
-            g.applyFittedStereoCurve(curve, state.channelBalance, true)
+            g.applyFittedStereoCurve(curve, state.channelBalance, true, safetyCut)
         } else {
             globalFallbackController?.release()
             globalFallbackController = null
@@ -460,7 +503,11 @@ class EqualizerManager private constructor(context: Context) {
 
         val sampleStatus = sessionControllers.values.firstOrNull()?.statusText()
             ?: globalFallbackController?.statusText()
-            ?: if (temporarilyBypassed) "单耳测试中暂停" else "已关闭"
+            ?: when {
+                isTemporarilyBypassed() -> "单耳测试中暂停"
+                isEffectivelyFlat(state) -> "直通待机（平直零增益）"
+                else -> "已关闭"
+            }
 
         _uiState.update {
             it.copy(

@@ -14,7 +14,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,7 +46,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.calmbuds.ui.theme.CalmColors
+import com.example.calmbuds.util.CoordTransform
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
@@ -58,9 +62,9 @@ import kotlin.math.roundToInt
 import kotlin.math.tan
 
 private object MapTileMemoryCache {
-    private val cache = object : LinkedHashMap<String, ImageBitmap>(48, 0.75f, true) {
+    private val cache = object : LinkedHashMap<String, ImageBitmap>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean {
-            return size > 48
+            return size > 64
         }
     }
 
@@ -74,8 +78,10 @@ private object MapTileMemoryCache {
 }
 
 /**
- * Embedded dark-styled street map showing the headset's real GPS pin using Amap (高德) raster
- * tiles (fast in China, zero SDK key required) with graceful dark coordinate-grid fallback offline.
+ * Embedded street map showing the headset's real GPS pin:
+ * - Converts WGS-84 GPS coordinates to GCJ-02 for Amap (高德) tiles so China pins align accurately.
+ * - Downloads the 3×3 tile viewport concurrently for fast startup.
+ * - Falls back cleanly to OpenStreetMap (with matched WGS-84 projection) if Amap tiles are unreachable.
  */
 @Composable
 fun EarbudsMapCard(
@@ -87,8 +93,8 @@ fun EarbudsMapCard(
 ) {
     var zoom by remember { mutableIntStateOf(16) }
     val loadedTiles = remember { mutableStateMapOf<String, ImageBitmap>() }
+    var useGcj02Projection by remember { mutableStateOf(true) }
 
-    // Dark-mode cool navy filter for standard street tiles so the map matches CalmBuds Liquid Glass
     val darkMapFilter = remember {
         ColorFilter.colorMatrix(
             ColorMatrix(
@@ -102,32 +108,50 @@ fun EarbudsMapCard(
         )
     }
 
-    // Load 3x3 street tiles around (latitude, longitude)
+    val displayCoords = remember(latitude, longitude, useGcj02Projection) {
+        if (latitude == null || longitude == null) {
+            null
+        } else if (useGcj02Projection) {
+            CoordTransform.wgs84ToGcj02(latitude, longitude)
+        } else {
+            latitude to longitude
+        }
+    }
+
     LaunchedEffect(latitude, longitude, zoom) {
         val lat = latitude ?: return@LaunchedEffect
         val lng = longitude ?: return@LaunchedEffect
-        val (centerTx, centerTy) = latLngToTileFloat(lat, lng, zoom)
-        val cx = floor(centerTx).toInt()
-        val cy = floor(centerTy).toInt()
-        val maxTile = (1 shl zoom) - 1
+        val inChina = CoordTransform.isInChina(lat, lng)
+        val (gcjLat, gcjLng) = CoordTransform.wgs84ToGcj02(lat, lng)
 
-        withContext(Dispatchers.IO) {
-            for (dx in -1..1) {
-                for (dy in -1..1) {
-                    val tx = (cx + dx).coerceIn(0, maxTile)
-                    val ty = (cy + dy).coerceIn(0, maxTile)
-                    val key = "$zoom/$tx/$ty"
-                    val cached = MapTileMemoryCache.get(key)
-                    if (cached != null) {
-                        loadedTiles[key] = cached
-                        continue
-                    }
-                    val bmp = downloadMapTile(zoom, tx, ty)
-                    if (bmp != null) {
-                        MapTileMemoryCache.put(key, bmp)
-                        loadedTiles[key] = bmp
-                    }
-                }
+        // Primary: Amap (GCJ-02) inside China, OSM (WGS-84) outside China
+        val preferAmap = inChina
+        val (primaryLat, primaryLng) = if (preferAmap) gcjLat to gcjLng else lat to lng
+        val primaryPrefix = if (preferAmap) "amap" else "osm"
+
+        val primaryLoaded = loadViewportTiles(
+            prefix = primaryPrefix,
+            lat = primaryLat,
+            lng = primaryLng,
+            zoom = zoom,
+            isAmap = preferAmap
+        )
+
+        if (primaryLoaded.isNotEmpty()) {
+            useGcj02Projection = preferAmap
+            primaryLoaded.forEach { (k, bmp) -> loadedTiles[k] = bmp }
+        } else if (preferAmap) {
+            // Secondary fallback: OpenStreetMap using native WGS-84 projection
+            val osmLoaded = loadViewportTiles(
+                prefix = "osm",
+                lat = lat,
+                lng = lng,
+                zoom = zoom,
+                isAmap = false
+            )
+            if (osmLoaded.isNotEmpty()) {
+                useGcj02Projection = false
+                osmLoaded.forEach { (k, bmp) -> loadedTiles[k] = bmp }
             }
         }
     }
@@ -146,6 +170,11 @@ fun EarbudsMapCard(
     val palette = CalmColors.palette
     val isDark = palette.isDark
     val pinAccent = if (isRinging) palette.safeGreen else palette.accentBlue
+    val activePrefix = if (useGcj02Projection && latitude != null && longitude != null && CoordTransform.isInChina(latitude, longitude)) {
+        "amap"
+    } else {
+        "osm"
+    }
 
     Box(
         modifier = modifier
@@ -160,7 +189,6 @@ fun EarbudsMapCard(
             val h = size.height
             val tileSizePx = (256.dp.toPx() * 0.72f).roundToInt().coerceAtLeast(128)
 
-            // Fallback grid underneath tiles
             val step = 28.dp.toPx()
             val gridCol = palette.gridLine.copy(alpha = 0.08f)
             var gx = 0f
@@ -174,8 +202,9 @@ fun EarbudsMapCard(
                 gy += step
             }
 
-            if (latitude != null && longitude != null) {
-                val (txFloat, tyFloat) = latLngToTileFloat(latitude, longitude, zoom)
+            if (displayCoords != null) {
+                val (dLat, dLng) = displayCoords
+                val (txFloat, tyFloat) = latLngToTileFloat(dLat, dLng, zoom)
                 val cx = floor(txFloat).toInt()
                 val cy = floor(tyFloat).toInt()
                 val fracX = (txFloat - cx).toFloat()
@@ -186,7 +215,7 @@ fun EarbudsMapCard(
                     for (dy in -1..1) {
                         val tx = (cx + dx).coerceIn(0, maxTile)
                         val ty = (cy + dy).coerceIn(0, maxTile)
-                        val bmp = loadedTiles["$zoom/$tx/$ty"] ?: continue
+                        val bmp = loadedTiles["$activePrefix/$zoom/$tx/$ty"] ?: continue
                         val left = (w / 2f + (dx - fracX) * tileSizePx).roundToInt()
                         val top = (h / 2f + (dy - fracY) * tileSizePx).roundToInt()
                         drawImage(
@@ -247,6 +276,46 @@ fun EarbudsMapCard(
     }
 }
 
+private suspend fun loadViewportTiles(
+    prefix: String,
+    lat: Double,
+    lng: Double,
+    zoom: Int,
+    isAmap: Boolean
+): List<Pair<String, ImageBitmap>> = withContext(Dispatchers.IO) {
+    val (centerTx, centerTy) = latLngToTileFloat(lat, lng, zoom)
+    val cx = floor(centerTx).toInt()
+    val cy = floor(centerTy).toInt()
+    val maxTile = (1 shl zoom) - 1
+
+    val coords = buildList {
+        for (dx in -1..1) {
+            for (dy in -1..1) {
+                add((cx + dx).coerceIn(0, maxTile) to (cy + dy).coerceIn(0, maxTile))
+            }
+        }
+    }.distinct()
+
+    coroutineScope {
+        coords.map { (tx, ty) ->
+            async(Dispatchers.IO) {
+                val key = "$prefix/$zoom/$tx/$ty"
+                val cached = MapTileMemoryCache.get(key)
+                if (cached != null) return@async key to cached
+                val url = if (isAmap) {
+                    val server = 1 + ((tx + ty) and 3)
+                    "https://webrd0$server.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x=$tx&y=$ty&z=$zoom"
+                } else {
+                    "https://tile.openstreetmap.org/$zoom/$tx/$ty.png"
+                }
+                val bmp = downloadMapTile(url) ?: return@async null
+                MapTileMemoryCache.put(key, bmp)
+                key to bmp
+            }
+        }.awaitAll().filterNotNull()
+    }
+}
+
 @Composable
 private fun MapZoomButton(label: String, onClick: () -> Unit) {
     val palette = CalmColors.palette
@@ -276,32 +345,23 @@ private fun latLngToTileFloat(lat: Double, lng: Double, zoom: Int): Pair<Double,
     return x to y
 }
 
-private fun downloadMapTile(z: Int, x: Int, y: Int): ImageBitmap? {
-    val server = 1 + ((x + y) and 3)
-    val urls = listOf(
-        "https://webrd0$server.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x=$x&y=$y&z=$z",
-        "https://tile.openstreetmap.org/$z/$x/$y.png"
-    )
-    for (u in urls) {
-        val bmp = runCatching {
-            val conn = (URL(u).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 3500
-                readTimeout = 3500
-                setRequestProperty("User-Agent", "CalmBuds/1.0")
-            }
-            try {
-                if (conn.responseCode == 200) {
-                    conn.inputStream.use { stream ->
-                        BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                    }
-                } else {
-                    null
+private fun downloadMapTile(url: String): ImageBitmap? {
+    return runCatching {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 3500
+            readTimeout = 3500
+            setRequestProperty("User-Agent", "Auri/2.2 (Android Bluetooth Companion)")
+        }
+        try {
+            if (conn.responseCode == 200) {
+                conn.inputStream.use { stream ->
+                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
                 }
-            } finally {
-                conn.disconnect()
+            } else {
+                null
             }
-        }.getOrNull()
-        if (bmp != null) return bmp
-    }
-    return null
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
 }

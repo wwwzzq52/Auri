@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.calmbuds.data.HeadsetStatsRepository
 import com.example.calmbuds.model.HeadsetInfo
 import com.example.calmbuds.model.guessDeviceIconType
 import com.example.calmbuds.service.PopupWallpaperMediaType
@@ -232,7 +233,10 @@ fun HeadsetConnectPopupDialog(
                         }
 
                         val isDarkSurface = hasCustomBg || CalmColors.isDark
-                        val iconType = remember(headset.deviceName) { guessDeviceIconType(headset.deviceName.orEmpty()) }
+                        val iconType = remember(headset.deviceAddress, headset.deviceName) {
+                            HeadsetStatsRepository.getInstance(context)
+                                .getDeviceIconType(headset.deviceAddress, headset.deviceName.orEmpty())
+                        }
                         val renderer = remember(iconType, isDarkSurface) { Headset3DRenderer(iconType, isDarkSurface) }
                         var dragYawOffset by remember { mutableFloatStateOf(0f) }
 
