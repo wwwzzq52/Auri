@@ -11,9 +11,13 @@ import com.example.calmbuds.data.CalendarScheduleRepository
 import com.example.calmbuds.model.UserTaskReminder
 
 /**
- * Schedules and cancels exact AlarmManager triggers for user calendar/task reminders.
- * Prefers AlarmManager.setAlarmClock(...) when exact alarms are allowed because it reliably
- * punches through ColorOS O-Freeze, Doze, and screen-off throttling while the app is closed.
+ * Schedules and cancels exact AlarmManager triggers for both schedules and alarms.
+ *
+ * Critical ColorOS / OEM background fix:
+ * - For alarm reminders (`isAlarm == true`), AlarmManager fires `PendingIntent.getForegroundService`
+ *   targeting [TaskAlarmService] DIRECTLY so the system grants a foreground alarm launch even when
+ *   the app is closed or the screen is off.
+ * - For standard notifications, uses `FLAG_RECEIVER_FOREGROUND` on the high-priority broadcast.
  */
 object TaskReminderScheduler {
 
@@ -21,56 +25,22 @@ object TaskReminderScheduler {
 
     fun schedule(context: Context, reminder: UserTaskReminder) {
         val appCtx = context.applicationContext
-        if (reminder.isCompleted) {
+        if (reminder.isCompleted || !reminder.isEnabled) {
             cancel(appCtx, reminder.id)
             return
         }
         val now = System.currentTimeMillis()
         if (reminder.triggerAtMs <= now + 500L) return
 
-        scheduleRaw(
-            appCtx = appCtx,
-            reminderId = reminder.id,
-            title = reminder.title,
-            note = reminder.note,
-            triggerAtMs = reminder.triggerAtMs,
-            isAlarm = reminder.isAlarm,
-            ringtoneUri = reminder.ringtoneUri
-        )
-    }
-
-    /**
-     * Fires a real background alarm in [delaySeconds] seconds so the user can press Home or lock
-     * the screen and immediately verify system notification + sound + vibration + banner delivery.
-     */
-    fun scheduleQuickTest(context: Context, delaySeconds: Int = 8) {
-        val appCtx = context.applicationContext
-        val triggerAt = System.currentTimeMillis() + delaySeconds.coerceAtLeast(3) * 1000L
-        scheduleRaw(
-            appCtx = appCtx,
-            reminderId = TEST_REMINDER_ID,
-            title = "聆光 · 后台提醒测试成功",
-            note = "即使你已回到桌面或锁屏，也能准时收到日程与待办提醒！",
-            triggerAtMs = triggerAt,
-            isAlarm = false,
-            ringtoneUri = null
-        )
-    }
-
-    private fun scheduleRaw(
-        appCtx: Context,
-        reminderId: Long,
-        title: String,
-        note: String,
-        triggerAtMs: Long,
-        isAlarm: Boolean,
-        ringtoneUri: String?
-    ) {
         val am = appCtx.getSystemService(AlarmManager::class.java) ?: return
-        val pi = buildPendingIntent(appCtx, reminderId, title, note, isAlarm, ringtoneUri)
+        val operationPi = if (reminder.isAlarm) {
+            buildAlarmServicePendingIntent(appCtx, reminder)
+        } else {
+            buildBroadcastPendingIntent(appCtx, reminder)
+        }
         val showPi = PendingIntent.getActivity(
             appCtx,
-            requestCodeFor(reminderId) + 10000,
+            requestCodeFor(reminder.id) + 10000,
             Intent(appCtx, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             },
@@ -83,75 +53,118 @@ object TaskReminderScheduler {
         var method = "inexact"
         val ok = if (canExact) {
             runCatching {
-                am.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAtMs, showPi), pi)
+                am.setAlarmClock(AlarmManager.AlarmClockInfo(reminder.triggerAtMs, showPi), operationPi)
                 method = "setAlarmClock"
                 true
             }.recoverCatching {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, reminder.triggerAtMs, operationPi)
                 method = "setExactAndAllowWhileIdle"
                 true
             }.recoverCatching {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, reminder.triggerAtMs, operationPi)
                 method = "setAndAllowWhileIdle"
                 true
             }.getOrDefault(false)
         } else {
             runCatching {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, reminder.triggerAtMs, operationPi)
                 method = "setAndAllowWhileIdle"
                 true
             }.getOrDefault(false)
         }
 
-        Log.i(TAG, "Scheduled reminder id=$reminderId at=$triggerAtMs via=$method ok=$ok")
+        Log.i(
+            TAG,
+            "Scheduled id=${reminder.id} isAlarm=${reminder.isAlarm} at=${reminder.triggerAtMs} via=$method ok=$ok"
+        )
     }
 
     fun cancel(context: Context, reminderId: Long) {
         val appCtx = context.applicationContext
         val am = appCtx.getSystemService(AlarmManager::class.java) ?: return
-        val intent = Intent(appCtx, TaskReminderReceiver::class.java).apply {
+        val reqCode = requestCodeFor(reminderId)
+
+        // Cancel broadcast PendingIntent (if any)
+        val rxIntent = Intent(appCtx, TaskReminderReceiver::class.java).apply {
             action = TaskReminderReceiver.ACTION_TRIGGER_REMINDER
         }
-        val pi = PendingIntent.getBroadcast(
+        PendingIntent.getBroadcast(
             appCtx,
-            requestCodeFor(reminderId),
-            intent,
+            reqCode,
+            rxIntent,
             PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
-        ) ?: return
-        runCatching { am.cancel(pi) }
-        pi.cancel()
+        )?.let { pi ->
+            runCatching { am.cancel(pi) }
+            pi.cancel()
+        }
+
+        // Cancel foreground-service PendingIntent (if any)
+        val svcIntent = Intent(appCtx, TaskAlarmService::class.java).apply {
+            action = TaskAlarmService.ACTION_ALARM_TRIGGER
+        }
+        PendingIntent.getForegroundService(
+            appCtx,
+            reqCode,
+            svcIntent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )?.let { pi ->
+            runCatching { am.cancel(pi) }
+            pi.cancel()
+        }
     }
 
     fun rescheduleAllPending(context: Context) {
         val appCtx = context.applicationContext
         val repo = CalendarScheduleRepository.getInstance(appCtx)
         val now = System.currentTimeMillis()
-        repo.state.value.taskReminders
-            .filter { !it.isCompleted && it.triggerAtMs > now + 1000L }
-            .forEach { schedule(appCtx, it) }
+        repo.state.value.taskReminders.forEach { r ->
+            if (!r.isCompleted && r.isEnabled) {
+                if (r.triggerAtMs > now + 500L) {
+                    schedule(appCtx, r)
+                } else {
+                    repo.rescheduleNextIfRepeating(r.id)
+                }
+            }
+        }
     }
 
-    private fun buildPendingIntent(
+    private fun buildAlarmServicePendingIntent(
         context: Context,
-        reminderId: Long,
-        title: String,
-        note: String,
-        isAlarm: Boolean,
-        ringtoneUri: String?
+        reminder: UserTaskReminder
+    ): PendingIntent {
+        val intent = Intent(context, TaskAlarmService::class.java).apply {
+            action = TaskAlarmService.ACTION_ALARM_TRIGGER
+            putExtra(TaskReminderReceiver.EXTRA_REMINDER_ID, reminder.id)
+            putExtra(TaskReminderReceiver.EXTRA_TITLE, reminder.title)
+            putExtra(TaskReminderReceiver.EXTRA_NOTE, reminder.note)
+            putExtra(TaskReminderReceiver.EXTRA_IS_ALARM, true)
+            if (!reminder.ringtoneUri.isNullOrBlank()) {
+                putExtra(TaskReminderReceiver.EXTRA_RINGTONE_URI, reminder.ringtoneUri)
+            }
+        }
+        return PendingIntent.getForegroundService(
+            context,
+            requestCodeFor(reminder.id),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun buildBroadcastPendingIntent(
+        context: Context,
+        reminder: UserTaskReminder
     ): PendingIntent {
         val intent = Intent(context, TaskReminderReceiver::class.java).apply {
             action = TaskReminderReceiver.ACTION_TRIGGER_REMINDER
-            putExtra(TaskReminderReceiver.EXTRA_REMINDER_ID, reminderId)
-            putExtra(TaskReminderReceiver.EXTRA_TITLE, title)
-            putExtra(TaskReminderReceiver.EXTRA_NOTE, note)
-            putExtra(TaskReminderReceiver.EXTRA_IS_ALARM, isAlarm)
-            if (!ringtoneUri.isNullOrBlank()) {
-                putExtra(TaskReminderReceiver.EXTRA_RINGTONE_URI, ringtoneUri)
-            }
+            addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+            putExtra(TaskReminderReceiver.EXTRA_REMINDER_ID, reminder.id)
+            putExtra(TaskReminderReceiver.EXTRA_TITLE, reminder.title)
+            putExtra(TaskReminderReceiver.EXTRA_NOTE, reminder.note)
+            putExtra(TaskReminderReceiver.EXTRA_IS_ALARM, false)
         }
         return PendingIntent.getBroadcast(
             context,
-            requestCodeFor(reminderId),
+            requestCodeFor(reminder.id),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -159,6 +172,4 @@ object TaskReminderScheduler {
 
     fun requestCodeFor(reminderId: Long): Int =
         ((reminderId xor (reminderId ushr 32)).toInt() and 0x0FFFFFFF) + 30000
-
-    const val TEST_REMINDER_ID = 9_999_991L
 }

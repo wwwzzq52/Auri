@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var weatherRepository: WeatherRepository
     private val hasOverlayPermissionState = mutableStateOf(false)
     private val isIgnoringBatteryOptState = mutableStateOf(false)
+    private val canUseFullScreenIntentState = mutableStateOf(true)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val pairingManager get() = sessionVm.pairingManager
@@ -228,6 +229,7 @@ class MainActivity : ComponentActivity() {
         calendarRepo.refresh()
         hasOverlayPermissionState.value = Settings.canDrawOverlays(this)
         isIgnoringBatteryOptState.value = checkIgnoringBatteryOptimizations()
+        canUseFullScreenIntentState.value = checkCanUseFullScreenIntent()
         syncBondedToStats()
 
         val repo = usageTracker.repository
@@ -287,28 +289,36 @@ class MainActivity : ComponentActivity() {
                 statsSnapshot = statsSnapshot,
                 devicesSnapshot = devicesSnapshot,
                 calendarState = calendarState,
+                isAlarmBgReady = isIgnoringBatteryOptState.value && canUseFullScreenIntentState.value,
                 onRequestCalendarPermission = ::requestCalendarPermissions,
                 onRefreshCalendar = { calendarRepo.refresh() },
-                onCreateTaskReminder = { title, note, eventMs, beforeMin, syncCal, isAlarm, ringtoneUri, ringtoneTitle ->
+                onCreateTaskReminder = { req ->
                     requestNotificationPermissionIfNeeded()
                     val result = calendarRepo.addTaskReminder(
-                        title = title,
-                        note = note,
-                        eventTimeMs = eventMs,
-                        remindBeforeMinutes = beforeMin,
-                        syncToSystemCalendar = syncCal,
-                        isAlarm = isAlarm,
-                        ringtoneUri = ringtoneUri,
-                        ringtoneTitle = ringtoneTitle
+                        title = req.title,
+                        note = req.note,
+                        eventTimeMs = req.eventTimeMs,
+                        remindBeforeMinutes = req.remindBeforeMinutes,
+                        syncToSystemCalendar = req.syncToCalendar,
+                        isAlarm = req.isAlarm,
+                        ringtoneUri = req.ringtoneUri,
+                        ringtoneTitle = req.ringtoneTitle,
+                        repeatMode = req.repeatMode,
+                        customDaysMask = req.customDaysMask,
+                        targetSecond = req.targetSecond,
+                        vibrationMode = req.vibrationMode,
+                        snoozeEnabled = req.snoozeEnabled,
+                        snoozeIntervalMin = req.snoozeIntervalMin,
+                        snoozeMaxCount = req.snoozeMaxCount
                     )
-                    val modeLabel = if (isAlarm) "闹铃" else "提醒"
+                    val modeLabel = if (req.isAlarm) "闹铃" else "提醒"
                     val msg = when {
                         !result.saved -> "创建失败，请检查标题"
                         result.syncedCalendarEventId != null ->
                             "已设置${modeLabel}，并同步至系统日历「${result.syncedCalendarName ?: "日历"}」"
-                        syncCal && !result.syncError.isNullOrBlank() ->
+                        req.syncToCalendar && !result.syncError.isNullOrBlank() ->
                             "已设置本地${modeLabel}（日历同步失败：${result.syncError}）"
-                        else -> if (isAlarm) "已保存闹铃，到点将使用系统铃声响铃" else "已保存提醒，到点将通知"
+                        else -> if (req.isAlarm) "已保存${req.repeatMode.label}闹钟" else "已保存日程提醒"
                     }
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                 },
@@ -329,15 +339,7 @@ class MainActivity : ComponentActivity() {
                         Toast.makeText(this, "当前系统不支持打开铃声选择器", Toast.LENGTH_SHORT).show()
                     }
                 },
-                onTestTaskReminder = {
-                    requestNotificationPermissionIfNeeded()
-                    TaskReminderScheduler.scheduleQuickTest(applicationContext, delaySeconds = 8)
-                    Toast.makeText(
-                        this,
-                        "已安排 8 秒后测试提醒！现在按桌面键退出或锁屏即可验证后台送达",
-                        Toast.LENGTH_LONG
-                    ).show()
-                },
+                onOpenAlarmBackgroundSetup = ::openAlarmBackgroundSetup,
                 onOpenSystemCalendarEvent = { eventId ->
                     val uri = android.content.ContentUris.withAppendedId(
                         android.provider.CalendarContract.Events.CONTENT_URI,
@@ -349,6 +351,7 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 onToggleTaskCompleted = { id, done -> calendarRepo.setTaskCompleted(id, done) },
+                onToggleReminderEnabled = { id, enabled -> calendarRepo.setReminderEnabled(id, enabled) },
                 onDeleteTaskReminder = { id -> calendarRepo.deleteTaskReminder(id) },
                 onRemindSystemEvent = { ev ->
                     requestNotificationPermissionIfNeeded()
@@ -503,6 +506,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         hasOverlayPermissionState.value = Settings.canDrawOverlays(this)
         isIgnoringBatteryOptState.value = checkIgnoringBatteryOptimizations()
+        canUseFullScreenIntentState.value = checkCanUseFullScreenIntent()
         CompanionPresenceManager.ensureObservingAll(applicationContext)
         calendarRepo.refresh()
         if (::usageTracker.isInitialized) {
@@ -524,6 +528,32 @@ class MainActivity : ComponentActivity() {
     private fun checkIgnoringBatteryOptimizations(): Boolean {
         val pm = getSystemService(PowerManager::class.java) ?: return false
         return runCatching { pm.isIgnoringBatteryOptimizations(packageName) }.getOrDefault(false)
+    }
+
+    private fun checkCanUseFullScreenIntent(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching {
+                getSystemService(android.app.NotificationManager::class.java)?.canUseFullScreenIntent() == true
+            }.getOrDefault(true)
+        } else {
+            true
+        }
+    }
+
+    private fun openAlarmBackgroundSetup() {
+        when {
+            !checkIgnoringBatteryOptimizations() -> requestIgnoreBatteryOptimizations()
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !checkCanUseFullScreenIntent() -> {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                    Uri.parse("package:$packageName")
+                )
+                runCatching { startActivity(intent) }.onFailure {
+                    openAppBackgroundSettings()
+                }
+            }
+            else -> openAppBackgroundSettings()
+        }
     }
 
     @SuppressLint("BatteryLife")

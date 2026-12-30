@@ -186,35 +186,11 @@ fun AuroraEnergyOrbContainer(
             content()
         }
     } else {
-        val portalShape = RoundedCornerShape(30.dp)
+        // Frameless edge-dissolving custom video / image — ZERO card box, border, or shadow!
         val hasCustomMedia = customState.hasCustom
+        val dissolveColor = if (isDark) CalmColors.BgMid else CalmColors.BgTop
         Box(
-            modifier = modifier
-                .padding(horizontal = 22.dp, vertical = 6.dp)
-                .graphicsLayer {
-                    translationX = clampedDrag * 38.dp.toPx()
-                    rotationZ = clampedDrag * 3.2f
-                    val s = (1f - abs(clampedDrag) * 0.032f).coerceIn(0.92f, 1f)
-                    scaleX = s
-                    scaleY = s
-                }
-                .shadow(
-                    elevation = if (isDark) 20.dp else 14.dp,
-                    shape = portalShape,
-                    ambientColor = if (isDark) Color.Black else Color(0xFF1E293B).copy(alpha = 0.25f),
-                    spotColor = if (isDark) Color.Black else Color(0xFF1E293B).copy(alpha = 0.22f)
-                )
-                .clip(portalShape)
-                .background(if (hasCustomMedia) Color(0xFF0A0D14) else CalmColors.CardSurface)
-                .border(
-                    width = 1.dp,
-                    brush = Brush.linearGradient(
-                        0.0f to Color.White.copy(alpha = if (hasCustomMedia) 0.34f else 0.72f),
-                        0.5f to Color.White.copy(alpha = if (hasCustomMedia) 0.12f else 0.24f),
-                        1.0f to Color.White.copy(alpha = if (hasCustomMedia) 0.22f else 0.12f)
-                    ),
-                    shape = portalShape
-                ),
+            modifier = modifier.clip(androidx.compose.ui.graphics.RectangleShape),
             contentAlignment = Alignment.Center
         ) {
             if (customVideoFile != null) {
@@ -235,7 +211,7 @@ fun AuroraEnergyOrbContainer(
                         .graphicsLayer {
                             scaleX = 1.18f
                             scaleY = 1.18f
-                            translationX = clampedDrag * 26.dp.toPx()
+                            translationX = clampedDrag * 24.dp.toPx()
                         }
                 )
             } else {
@@ -250,7 +226,7 @@ fun AuroraEnergyOrbContainer(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .background(CalmColors.AccentSoft)
-                            .border(0.8.dp, CalmColors.AccentBlue.copy(alpha = 0.3f), RoundedCornerShape(50))
+                            .border(0.8.dp, CalmColors.AccentBlue.copy(alpha = 0.28f), RoundedCornerShape(50))
                             .clickable(onClick = onPickCustomMedia)
                             .padding(horizontal = 16.dp, vertical = 7.dp)
                     ) {
@@ -265,24 +241,50 @@ fun AuroraEnergyOrbContainer(
             }
 
             if (hasCustomMedia) {
+                // Soft centered scrim for crisp duration typography over bright media highlights
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.radialGradient(
-                                0.0f to Color.Black.copy(alpha = 0.42f),
-                                0.55f to Color.Black.copy(alpha = 0.22f),
-                                1.0f to Color.Black.copy(alpha = 0.32f)
+                                0.0f to Color.Black.copy(alpha = 0.40f),
+                                0.50f to Color.Black.copy(alpha = 0.14f),
+                                1.0f to Color.Transparent
+                            )
+                        )
+                )
+                // 4-sided seamless edge dissolve melting custom media straight into the page canvas
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to dissolveColor,
+                                0.20f to Color.Transparent,
+                                0.78f to Color.Transparent,
+                                1.0f to dissolveColor
+                            )
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                0.0f to dissolveColor,
+                                0.16f to Color.Transparent,
+                                0.84f to Color.Transparent,
+                                1.0f to dissolveColor
                             )
                         )
                 )
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(12.dp)
+                        .padding(top = 8.dp, end = 18.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.44f))
-                        .border(0.75.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.40f))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(50))
                         .clickable(onClick = onPickCustomMedia)
                         .padding(horizontal = 11.dp, vertical = 4.dp)
                 ) {
@@ -346,36 +348,37 @@ half4 main(float2 fragCoord) {
     float vig = 1.0 - smoothstep(0.40, 1.0, length(en));
     if (vig <= 0.001) return half4(0.0);
 
-    float ang = -0.558;
+    // ~25 deg sweeping diagonal Milky Way cloud (upper-left -> lower-right) matching reference video
+    float ang = 0.436;
     float ca = cos(ang);
     float sa = sin(ang);
     float2 ruv = float2(uv.x * ca - uv.y * sa, uv.x * sa + uv.y * ca);
-    ruv.x -= uDrift * 0.14 + uTime * 0.008;
+    ruv.x -= uDrift * 0.16 + uTime * 0.012;
 
-    float band = exp(-ruv.y * ruv.y * 5.2);
-    float n1 = fbm(ruv * 3.1 + float2(0.0, uTime * 0.015));
-    float n2 = fbm(ruv * 5.4 - float2(uTime * 0.012, 1.8));
-    float nebula = band * smoothstep(0.24, 0.82, n1 * 0.65 + n2 * 0.35);
+    float band = exp(-ruv.y * ruv.y * 4.4);
+    float coreBand = exp(-ruv.y * ruv.y * 13.0);
+    float n1 = fbm(ruv * 3.0 + float2(0.0, uTime * 0.018));
+    float n2 = fbm(ruv * 5.6 - float2(uTime * 0.014, 1.8));
+    float nebula = band * smoothstep(0.20, 0.80, n1 * 0.62 + n2 * 0.38);
 
-    float dustLane = smoothstep(0.32, 0.68, n2) * exp(-ruv.y * ruv.y * 18.0) * 0.35;
-    float glow = max(nebula - dustLane * 0.45, 0.0);
-
-    float centerDist = length(uv * float2(0.80, 1.15));
-    float centerClear = mix(0.65, 1.0, smoothstep(0.10, 0.46, centerDist));
+    float centerDist = length(uv * float2(0.78, 1.15));
+    float centerClear = mix(0.68, 1.0, smoothstep(0.09, 0.44, centerDist));
 
     if (uIsDark > 0.5) {
-        float3 indigo = float3(0.220, 0.285, 0.640);
-        float3 lavender = float3(0.495, 0.415, 0.820);
-        float3 iceBlue = float3(0.510, 0.745, 0.960);
-        float3 col = mix(indigo, lavender, n1);
-        col = mix(col, iceBlue, clamp(n2 * 0.65, 0.0, 0.7));
-        float a = clamp((glow * 0.46 + band * 0.09) * vig * centerClear, 0.0, 0.50);
-        return half4(half3(col * a * 1.15), half(a));
+        float3 sapphire = float3(0.369, 0.608, 1.000);   // #5E9BFF
+        float3 violet = float3(0.616, 0.361, 1.000);     // #9D5CFF
+        float3 rosePink = float3(0.902, 0.494, 0.839);   // #E67ED6
+        float3 col = mix(sapphire, violet, smoothstep(0.22, 0.78, n1));
+        col = mix(col, rosePink, clamp(coreBand * smoothstep(0.32, 0.82, n2) * 0.85, 0.0, 0.85));
+        float a = clamp((nebula * 0.56 + coreBand * 0.16) * vig * centerClear, 0.0, 0.62);
+        return half4(half3(col * a * 1.18), half(a));
     } else {
-        float3 sapphire = float3(0.175, 0.255, 0.580);
-        float3 orchid = float3(0.440, 0.305, 0.640);
-        float3 col = mix(sapphire, orchid, n1);
-        float a = clamp((glow * 0.24 + band * 0.05) * vig * centerClear, 0.0, 0.24);
+        float3 sapphire = float3(0.220, 0.390, 0.740);
+        float3 amethyst = float3(0.490, 0.290, 0.740);
+        float3 orchid = float3(0.680, 0.320, 0.580);
+        float3 col = mix(sapphire, amethyst, smoothstep(0.20, 0.78, n1));
+        col = mix(col, orchid, clamp(coreBand * n2 * 0.75, 0.0, 0.75));
+        float a = clamp((nebula * 0.28 + coreBand * 0.08) * vig * centerClear, 0.0, 0.30);
         return half4(half3(col * a), half(a));
     }
 }
@@ -482,14 +485,15 @@ half4 main(float2 fragCoord) {
 }
 """
 
-private data class StarTrailArc(
-    val radiusFrac: Float,
-    val baseAngleDeg: Float,
-    val arcSweepDeg: Float,
-    val angularSpeedDeg: Float,
+private data class DiagonalStarStreak(
+    val laneFrac: Float,      // perpendicular offset across the sweeping sky river (0..1)
+    val phaseFrac: Float,     // starting offset along the diagonal flow axis (0..1)
+    val lengthFrac: Float,    // streak tail length as fraction of minDim
+    val speedFrac: Float,     // gentle drifting speed
     val strokeDp: Float,
     val colorIndex: Int,
-    val alpha: Float
+    val alpha: Float,
+    val isHero: Boolean
 )
 
 private data class PolarStar(
@@ -510,19 +514,22 @@ private fun NatureLightCanvas(
     worldDrift: Float,
     modifier: Modifier = Modifier
 ) {
-    val starTrails = remember {
-        List(68) { i ->
+    val starStreaks = remember {
+        List(115) { i ->
             val h1 = fracHash(i * 1.73f + 0.29f)
             val h2 = fracHash(i * 3.17f + 0.53f)
             val h3 = fracHash(i * 5.41f + 0.17f)
-            StarTrailArc(
-                radiusFrac = 0.18f + (i / 68f) * 1.28f + (h1 - 0.5f) * 0.04f,
-                baseAngleDeg = -95f + h2 * 135f,
-                arcSweepDeg = 10f + h3 * 24f,
-                angularSpeedDeg = 1.15f + (1f - h1) * 1.15f,
-                strokeDp = 0.8f + h3 * 1.35f,
+            val h4 = fracHash(i * 7.13f + 0.61f)
+            val isHero = h4 > 0.86f
+            DiagonalStarStreak(
+                laneFrac = h1,
+                phaseFrac = h2,
+                lengthFrac = if (isHero) 0.28f + h3 * 0.22f else 0.13f + h3 * 0.21f,
+                speedFrac = 0.022f + h4 * 0.020f,
+                strokeDp = if (isHero) 1.65f + h3 * 0.7f else 0.75f + h3 * 0.9f,
                 colorIndex = i % 5,
-                alpha = 0.34f + h2 * 0.56f
+                alpha = if (isHero) 0.78f + h2 * 0.20f else 0.34f + h2 * 0.48f,
+                isHero = isHero
             )
         }
     }
@@ -596,7 +603,7 @@ private fun NatureLightCanvas(
                 } else {
                     drawStarNebulaFallback(isDark, timeSec, arcShift)
                 }
-                drawStarTrailVault(starTrails, isDark, timeSec, arcShift, surgeAge)
+                drawStarTrailVault(starStreaks, isDark, timeSec, arcShift, surgeAge)
             }
 
             DeviceOrbStyle.CUSTOM -> Unit
@@ -605,7 +612,7 @@ private fun NatureLightCanvas(
 }
 
 private fun DrawScope.drawStarTrailVault(
-    trails: List<StarTrailArc>,
+    streaks: List<DiagonalStarStreak>,
     isDark: Boolean,
     timeSec: Float,
     arcShift: Float,
@@ -614,110 +621,134 @@ private fun DrawScope.drawStarTrailVault(
     val w = size.width
     val h = size.height
     val minDim = min(w, h)
-    val pole = Offset(w * 0.10f, h * 1.06f)
+    val span = sqrt(w * w + h * h) * 1.24f
+
+    // Sweeping ~25 deg river flowing from upper-left to lower-right matching reference video
+    val angleRad = 25.0 * PI / 180.0
+    val dirX = cos(angleRad).toFloat()
+    val dirY = sin(angleRad).toFloat()
+    val perpX = -dirY
+    val perpY = dirX
 
     val darkPalette = listOf(
-        Color(0xFFBCE3FF),
-        Color(0xFFD2C4FF),
-        Color(0xFFFFD0DC),
-        Color(0xFFFFE4A8),
-        Color(0xFFF4F8FF)
+        Color(0xFFF2F7FF), // crisp white-blue
+        Color(0xFF82B8FF), // electric ice blue
+        Color(0xFFC48CFF), // vibrant lavender violet
+        Color(0xFFF28FE0), // dreamy magenta rose
+        Color(0xFFFFD2A6)  // warm pale gold
     )
     val lightPalette = listOf(
-        Color(0xFF285EA8),
-        Color(0xFF5A4BA8),
-        Color(0xFF9E4E74),
-        Color(0xFFA6782D),
-        Color(0xFF3E4E6E)
+        Color(0xFF2A58A6), // deep sapphire
+        Color(0xFF6C46B0), // rich amethyst
+        Color(0xFFA6468C), // muted magenta orchid
+        Color(0xFF3D689E), // slate steel blue
+        Color(0xFF9E6E3B)  // warm bronze amber
     )
     val palette = if (isDark) darkPalette else lightPalette
-    val rotOffset = timeSec * 1.05f + arcShift * 14f
 
-    trails.forEach { trail ->
-        val r = minDim * trail.radiusFrac
-        val topLeft = Offset(pole.x - r, pole.y - r)
-        val arcSize = Size(r * 2f, r * 2f)
+    val cx = w * 0.5f
+    val cy = h * 0.5f
+    val riverSwipeShift = arcShift * 0.24f
 
-        val sweep = trail.arcSweepDeg
-        val start = (trail.baseAngleDeg + rotOffset * (0.45f + trail.angularSpeedDeg * 0.3f)) % 360f
-        val endRad = ((start + sweep) * PI / 180.0)
-        val headX = pole.x + (cos(endRad) * r).toFloat()
-        val headY = pole.y + (sin(endRad) * r).toFloat()
+    streaks.forEach { s ->
+        val progress = ((s.phaseFrac + timeSec * s.speedFrac - riverSwipeShift) % 1f + 1f) % 1f
+        val along = (progress - 0.5f) * span
+        val across = (s.laneFrac - 0.5f) * span * 0.62f
 
-        if (headX < -r * 0.2f && headX + r * 0.6f < 0f) return@forEach
-        if (headY < -minDim * 0.35f && headY > h + minDim * 0.25f) return@forEach
+        val headX = cx + dirX * along + perpX * across
+        val headY = cy + dirY * along + perpY * across
 
-        val nx = (headX - w * 0.5f) / max(w * 0.52f, 1f)
-        val ny = (headY - h * 0.5f) / max(h * 0.52f, 1f)
-        val edgeFade = (1f - (sqrt(nx * nx + ny * ny) - 0.58f) / 0.52f).coerceIn(0f, 1f)
+        val len = minDim * s.lengthFrac
+        val tailX = headX - dirX * len
+        val tailY = headY - dirY * len
+
+        if (max(headX, tailX) < -24f || min(headX, tailX) > w + 24f) return@forEach
+        if (max(headY, tailY) < -24f || min(headY, tailY) > h + 24f) return@forEach
+
+        // Soft elliptical vignette fade so streaks melt in/out effortlessly with zero hard clipping
+        val midX = (headX + tailX) * 0.5f
+        val midY = (headY + tailY) * 0.5f
+        val nx = (midX - cx) / max(w * 0.52f, 1f)
+        val ny = (midY - cy) / max(h * 0.52f, 1f)
+        val edgeFade = (1f - (sqrt(nx * nx + ny * ny) - 0.52f) / 0.58f).coerceIn(0f, 1f)
         if (edgeFade <= 0.03f) return@forEach
 
-        val baseColor = palette[trail.colorIndex]
-        val alpha = trail.alpha * edgeFade * if (isDark) 0.88f else 0.48f
-        val strokePx = trail.strokeDp.dp.toPx()
+        // Slight central clarity reduction behind duration typography
+        val cDist = sqrt((nx * 0.85f) * (nx * 0.85f) + (ny * 1.15f) * (ny * 1.15f))
+        val centerFade = (0.72f + 0.28f * ((cDist - 0.14f) / 0.42f).coerceIn(0f, 1f))
 
-        drawArc(
-            color = baseColor.copy(alpha = alpha * 0.24f),
-            startAngle = start,
-            sweepAngle = sweep,
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = Stroke(width = strokePx * 0.85f, cap = StrokeCap.Round)
-        )
-        drawArc(
-            color = baseColor.copy(alpha = alpha * 0.62f),
-            startAngle = start + sweep * 0.45f,
-            sweepAngle = sweep * 0.55f,
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+        val baseColor = palette[s.colorIndex]
+        val alpha = s.alpha * edgeFade * centerFade * if (isDark) 0.90f else 0.56f
+        val strokePx = s.strokeDp.dp.toPx()
+        val head = Offset(headX, headY)
+        val tail = Offset(tailX, tailY)
+
+        drawLine(
+            brush = Brush.linearGradient(
+                0.0f to Color.Transparent,
+                0.48f to baseColor.copy(alpha = alpha * 0.36f),
+                1.0f to baseColor.copy(alpha = alpha * 0.94f),
+                start = tail,
+                end = head
+            ),
+            start = tail,
+            end = head,
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round
         )
 
         if (headX in 0f..w && headY in 0f..h) {
-            val headColor = if (isDark) Color.White else baseColor
+            val headCore = if (isDark) Color.White else baseColor
             drawCircle(
-                color = headColor.copy(alpha = (alpha * 1.15f).coerceIn(0f, 0.95f)),
-                radius = strokePx * 0.95f,
-                center = Offset(headX, headY)
+                color = headCore.copy(alpha = (alpha * 1.12f).coerceIn(0f, 0.96f)),
+                radius = strokePx * if (s.isHero) 1.05f else 0.78f,
+                center = head
             )
-            if (isDark) {
+            if (isDark && s.isHero) {
                 drawCircle(
                     color = baseColor.copy(alpha = alpha * 0.38f),
-                    radius = strokePx * 2.5f,
-                    center = Offset(headX, headY)
+                    radius = strokePx * 3.1f,
+                    center = head
                 )
             }
         }
     }
 
-    if (surgeAge in 0f..1.4f) {
-        val p = surgeAge / 1.4f
+    // Opposing razor-thin satellite/meteor trail (~68 deg cross angle) matching frame 00:04 of video:
+    // triggers both on card switch (`surgeAge < 1.35f`) and periodically every ~11s
+    val periodicAge = timeSec % 11.0f
+    val meteorAge = when {
+        surgeAge in 0f..1.35f -> surgeAge
+        periodicAge in 0f..1.35f -> periodicAge
+        else -> -1f
+    }
+    if (meteorAge >= 0f) {
+        val p = meteorAge / 1.35f
         val ease = 1f - (1f - p) * (1f - p)
-        val sx = w * (0.86f - ease * 0.68f)
-        val sy = h * (0.14f + ease * 0.42f)
-        val tailLen = minDim * 0.26f * (1f - p * 0.55f)
+        val sx = w * (0.94f - ease * 0.56f)
+        val sy = h * (0.04f + ease * 0.90f)
+        val tailLen = minDim * 0.34f * (0.75f + 0.25f * sin(p * PI).toFloat())
         val fade = sin(p * PI).toFloat().coerceIn(0f, 1f)
-        val head = Offset(sx, sy)
-        val tail = Offset(sx + tailLen * 0.84f, sy - tailLen * 0.54f)
-        val meteorColor = if (isDark) Color(0xFFD9F0FF) else Color(0xFF3366A8)
+        val mHead = Offset(sx, sy)
+        val mTail = Offset(sx + tailLen * 0.38f, sy - tailLen * 0.92f)
+        val meteorColor = if (isDark) Color(0xFFEAF4FF) else Color(0xFF4267A8)
         drawLine(
             brush = Brush.linearGradient(
-                0f to meteorColor.copy(alpha = fade * if (isDark) 0.92f else 0.55f),
+                0f to meteorColor.copy(alpha = fade * if (isDark) 0.92f else 0.52f),
+                0.55f to Color(0xFFD1B3FF).copy(alpha = fade * if (isDark) 0.55f else 0.30f),
                 1f to Color.Transparent,
-                start = head,
-                end = tail
+                start = mHead,
+                end = mTail
             ),
-            start = head,
-            end = tail,
-            strokeWidth = 2.dp.toPx(),
+            start = mHead,
+            end = mTail,
+            strokeWidth = 1.65.dp.toPx(),
             cap = StrokeCap.Round
         )
         drawCircle(
-            color = (if (isDark) Color.White else meteorColor).copy(alpha = fade * 0.9f),
-            radius = 2.6.dp.toPx(),
-            center = head
+            color = (if (isDark) Color.White else meteorColor).copy(alpha = fade * 0.95f),
+            radius = 2.1.dp.toPx(),
+            center = mHead
         )
     }
 }

@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.calmbuds.model.AlarmRepeatMode
 import com.example.calmbuds.model.CalendarEventItem
 import com.example.calmbuds.model.CalendarScheduleUiState
 import com.example.calmbuds.model.DailyVolumePoint
@@ -59,6 +60,7 @@ import com.example.calmbuds.model.DeviceUsageStat
 import com.example.calmbuds.model.StatsPeriod
 import com.example.calmbuds.model.StatsSnapshot
 import com.example.calmbuds.model.UserTaskReminder
+import com.example.calmbuds.model.formatCustomDaysLabel
 import com.example.calmbuds.model.formatSharePercent
 import com.example.calmbuds.ui.components.CalendarIcon
 import com.example.calmbuds.ui.components.CardBadgeHeader
@@ -86,13 +88,16 @@ import kotlin.math.roundToInt
 fun StatsTab(
     stats: StatsSnapshot,
     calendarState: CalendarScheduleUiState,
+    isAlarmBgReady: Boolean,
     onSelectPeriod: (StatsPeriod) -> Unit,
     onRequestCalendarPermission: () -> Unit,
     onRefreshCalendar: () -> Unit,
     onOpenNewReminder: () -> Unit,
-    onTestTaskReminder: () -> Unit,
+    onOpenNewAlarm: () -> Unit,
+    onOpenAlarmBackgroundSetup: () -> Unit,
     onOpenSystemCalendarEvent: (Long) -> Unit,
     onToggleTaskCompleted: (Long, Boolean) -> Unit,
+    onToggleReminderEnabled: (Long, Boolean) -> Unit,
     onDeleteTaskReminder: (Long) -> Unit,
     onRemindSystemEvent: (CalendarEventItem) -> Unit,
     onDeviceClick: (DeviceUsageStat) -> Unit
@@ -138,12 +143,15 @@ fun StatsTab(
         item {
             CalendarScheduleCard(
                 calendarState = calendarState,
+                isAlarmBgReady = isAlarmBgReady,
                 onRequestCalendarPermission = onRequestCalendarPermission,
                 onRefreshCalendar = onRefreshCalendar,
                 onOpenNewReminder = onOpenNewReminder,
-                onTestTaskReminder = onTestTaskReminder,
+                onOpenNewAlarm = onOpenNewAlarm,
+                onOpenAlarmBackgroundSetup = onOpenAlarmBackgroundSetup,
                 onOpenSystemCalendarEvent = onOpenSystemCalendarEvent,
                 onToggleTaskCompleted = onToggleTaskCompleted,
+                onToggleReminderEnabled = onToggleReminderEnabled,
                 onDeleteTaskReminder = onDeleteTaskReminder,
                 onRemindSystemEvent = onRemindSystemEvent
             )
@@ -1064,12 +1072,15 @@ private fun WeeklyWearDurationLineCard(
 @Composable
 private fun CalendarScheduleCard(
     calendarState: CalendarScheduleUiState,
+    isAlarmBgReady: Boolean,
     onRequestCalendarPermission: () -> Unit,
     onRefreshCalendar: () -> Unit,
     onOpenNewReminder: () -> Unit,
-    onTestTaskReminder: () -> Unit,
+    onOpenNewAlarm: () -> Unit,
+    onOpenAlarmBackgroundSetup: () -> Unit,
     onOpenSystemCalendarEvent: (Long) -> Unit,
     onToggleTaskCompleted: (Long, Boolean) -> Unit,
+    onToggleReminderEnabled: (Long, Boolean) -> Unit,
     onDeleteTaskReminder: (Long) -> Unit,
     onRemindSystemEvent: (CalendarEventItem) -> Unit
 ) {
@@ -1080,22 +1091,24 @@ private fun CalendarScheduleCard(
         "${today.monthValue}月${today.dayOfMonth}日 $dow"
     }
     val timeFmt = remember { DateTimeFormatter.ofPattern("HH:mm") }
+    val secTimeFmt = remember { DateTimeFormatter.ofPattern("HH:mm:ss") }
     val dayFmt = remember { DateTimeFormatter.ofPattern("M/d HH:mm") }
 
-    fun formatScheduleTime(epochMs: Long, allDay: Boolean = false): String {
+    fun formatScheduleTime(epochMs: Long, allDay: Boolean = false, showSeconds: Boolean = false): String {
         val zdt = Instant.ofEpochMilli(epochMs).atZone(zone)
         val d = zdt.toLocalDate()
+        val tf = if (showSeconds) secTimeFmt else timeFmt
         return when {
             allDay && d == today -> "今天 全天"
             allDay && d == today.plusDays(1) -> "明天 全天"
             allDay -> "${d.monthValue}/${d.dayOfMonth} 全天"
-            d == today -> "今天 ${zdt.format(timeFmt)}"
-            d == today.plusDays(1) -> "明天 ${zdt.format(timeFmt)}"
-            else -> zdt.format(dayFmt)
+            d == today -> "今天 ${zdt.format(tf)}"
+            d == today.plusDays(1) -> "明天 ${zdt.format(tf)}"
+            else -> if (showSeconds) "${d.monthValue}/${d.dayOfMonth} ${zdt.format(tf)}" else zdt.format(dayFmt)
         }
     }
 
-    val activeReminders = calendarState.taskReminders.filter { !it.isCompleted }.take(5)
+    val activeReminders = calendarState.taskReminders.filter { !it.isCompleted }.take(6)
     val completedReminders = calendarState.taskReminders.filter { it.isCompleted }.take(2)
     val armedEventIds = remember(calendarState.taskReminders) {
         calendarState.taskReminders.filter { !it.isCompleted }.mapNotNull { it.syncedCalendarEventId }.toSet()
@@ -1116,15 +1129,15 @@ private fun CalendarScheduleCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "8秒测试",
-                            color = CalmColors.SafeGreen,
+                            text = "+ 闹钟",
+                            color = CalmColors.AccentBlue,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(CalmColors.SafeGreen.copy(alpha = 0.14f))
-                                .clickable(onClick = onTestTaskReminder)
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                .background(CalmColors.AccentSoft)
+                                .clickable(onClick = onOpenNewAlarm)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                         if (calendarState.hasCalendarPermission) {
                             Text(
@@ -1141,6 +1154,33 @@ private fun CalendarScheduleCard(
                     }
                 }
             )
+
+            // One-tap background alarm readiness banner for ColorOS / OEM battery & lockscreen restrictions
+            if (!isAlarmBgReady) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CalmColors.WarnAmber.copy(alpha = 0.14f))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "后台闹铃尚未放行，关闭屏幕或退出软件后可能被系统拦截。",
+                        color = CalmColors.TextPrimary,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    GlassButton(
+                        text = "去开启",
+                        onClick = onOpenAlarmBackgroundSetup,
+                        tone = GlassButtonTone.NEUTRAL,
+                        compact = true
+                    )
+                }
+            }
 
             // Calendar permission prompt banner (still lets user add local reminders!)
             if (!calendarState.hasCalendarPermission) {
@@ -1249,8 +1289,12 @@ private fun CalendarScheduleCard(
                     (activeReminders + completedReminders).forEach { rem ->
                         TaskReminderRow(
                             reminder = rem,
-                            timeLabel = formatScheduleTime(rem.eventTimeMs),
+                            timeLabel = formatScheduleTime(
+                                rem.eventTimeMs,
+                                showSeconds = rem.repeatMode == AlarmRepeatMode.FLASH_SALE
+                            ),
                             onToggle = { onToggleTaskCompleted(rem.id, !rem.isCompleted) },
+                            onToggleEnabled = { next -> onToggleReminderEnabled(rem.id, next) },
                             onOpenCalendar = rem.syncedCalendarEventId?.let { eid ->
                                 { onOpenSystemCalendarEvent(eid) }
                             },
@@ -1291,9 +1335,12 @@ private fun TaskReminderRow(
     reminder: UserTaskReminder,
     timeLabel: String,
     onToggle: () -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
     onOpenCalendar: (() -> Unit)?,
     onDelete: () -> Unit
 ) {
+    val isRepeating = reminder.repeatMode == AlarmRepeatMode.WEEKDAYS ||
+        (reminder.repeatMode == AlarmRepeatMode.CUSTOM_DAYS && (reminder.customDaysMask and 0x7F) != 0)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1321,7 +1368,7 @@ private fun TaskReminderRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = reminder.title,
-                color = if (reminder.isCompleted) CalmColors.TextMuted else CalmColors.TextPrimary,
+                color = if (reminder.isCompleted || !reminder.isEnabled) CalmColors.TextMuted else CalmColors.TextPrimary,
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -1343,8 +1390,14 @@ private fun TaskReminderRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 if (reminder.isAlarm) {
+                    val badge = when (reminder.repeatMode) {
+                        AlarmRepeatMode.FLASH_SALE -> "秒抢"
+                        AlarmRepeatMode.WEEKDAYS -> "工作日"
+                        AlarmRepeatMode.CUSTOM_DAYS -> formatCustomDaysLabel(reminder.customDaysMask)
+                        AlarmRepeatMode.ONCE -> "闹铃"
+                    }
                     Text(
-                        text = "闹铃",
+                        text = badge,
                         color = CalmColors.WarnAmber,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1367,6 +1420,22 @@ private fun TaskReminderRow(
                     )
                 }
             }
+        }
+        if (isRepeating || reminder.isAlarm) {
+            Text(
+                text = if (reminder.isEnabled && !reminder.isCompleted) "开" else "关",
+                color = if (reminder.isEnabled && !reminder.isCompleted) CalmColors.SafeGreen else CalmColors.TextMuted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        if (reminder.isEnabled && !reminder.isCompleted) CalmColors.SafeGreen.copy(alpha = 0.14f)
+                        else CalmColors.PillBg
+                    )
+                    .clickable { onToggleEnabled(!(reminder.isEnabled && !reminder.isCompleted)) }
+                    .padding(horizontal = 9.dp, vertical = 3.dp)
+            )
         }
         Text(
             text = "删除",

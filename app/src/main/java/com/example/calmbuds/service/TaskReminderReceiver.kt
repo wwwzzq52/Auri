@@ -24,11 +24,7 @@ import com.example.calmbuds.MainActivity
 import com.example.calmbuds.data.CalendarScheduleRepository
 
 /**
- * Delivers user-scheduled calendar/task reminders reliably even when the app is backgrounded or
- * the screen is locked:
- * - Acquires a brief PARTIAL_WAKE_LOCK during notification dispatch.
- * - Uses IMPORTANCE_HIGH channel v2 with audible notification tone + vibration + public lockscreen.
- * - Posts a floating glass banner if overlay permission is granted.
+ * Handles standard schedule reminder notifications and alarm Dismiss / Snooze / Complete actions.
  */
 class TaskReminderReceiver : BroadcastReceiver() {
 
@@ -44,28 +40,31 @@ class TaskReminderReceiver : BroadcastReceiver() {
             ACTION_DISMISS_ALARM -> {
                 TaskAlarmService.stopAlarm(appCtx)
                 cancelNotification(appCtx, reminderId)
+                if (reminderId > 0L) {
+                    CalendarScheduleRepository.getInstance(appCtx).onAlarmDismissed(reminderId)
+                }
             }
             ACTION_COMPLETE_REMINDER -> {
                 TaskAlarmService.stopAlarm(appCtx)
-                if (reminderId > 0L && reminderId != TaskReminderScheduler.TEST_REMINDER_ID) {
+                if (reminderId > 0L) {
                     CalendarScheduleRepository.getInstance(appCtx).setTaskCompleted(reminderId, true)
                 }
                 cancelNotification(appCtx, reminderId)
             }
             ACTION_SNOOZE_REMINDER -> {
                 TaskAlarmService.stopAlarm(appCtx)
-                if (reminderId > 0L && reminderId != TaskReminderScheduler.TEST_REMINDER_ID) {
-                    CalendarScheduleRepository.getInstance(appCtx).snoozeTaskReminder(reminderId, 10)
+                if (reminderId > 0L) {
+                    CalendarScheduleRepository.getInstance(appCtx).snoozeTaskReminder(reminderId)
                 }
                 cancelNotification(appCtx, reminderId)
             }
             ACTION_TRIGGER_REMINDER -> {
                 var effectiveAlarm = isAlarm
                 var effectiveRingtone = ringtoneUri
-                if (reminderId > 0L && reminderId != TaskReminderScheduler.TEST_REMINDER_ID) {
+                if (reminderId > 0L) {
                     val repo = CalendarScheduleRepository.getInstance(appCtx)
                     val stored = repo.state.value.taskReminders.firstOrNull { it.id == reminderId }
-                    if (stored != null && stored.isCompleted) return
+                    if (stored != null && (stored.isCompleted || !stored.isEnabled)) return
                     if (stored != null) {
                         effectiveAlarm = stored.isAlarm
                         effectiveRingtone = stored.ringtoneUri ?: ringtoneUri
@@ -98,7 +97,6 @@ class TaskReminderReceiver : BroadcastReceiver() {
 
             val body = note.ifBlank { "你设定的提醒时间到了" }
             val notifId = notifIdFor(reminderId)
-            val isTest = reminderId == TaskReminderScheduler.TEST_REMINDER_ID
 
             val canNotify = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                 ContextCompat.checkSelfPermission(
@@ -116,6 +114,25 @@ class TaskReminderReceiver : BroadcastReceiver() {
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                 )
 
+                val completeIntent = PendingIntent.getBroadcast(
+                    appCtx,
+                    notifId + 1,
+                    Intent(appCtx, TaskReminderReceiver::class.java).apply {
+                        action = ACTION_COMPLETE_REMINDER
+                        putExtra(EXTRA_REMINDER_ID, reminderId)
+                    },
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                val snoozeIntent = PendingIntent.getBroadcast(
+                    appCtx,
+                    notifId + 2,
+                    Intent(appCtx, TaskReminderReceiver::class.java).apply {
+                        action = ACTION_SNOOZE_REMINDER
+                        putExtra(EXTRA_REMINDER_ID, reminderId)
+                    },
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+
                 val builder = NotificationCompat.Builder(appCtx, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.ic_popup_reminder)
                     .setContentTitle(title)
@@ -127,29 +144,8 @@ class TaskReminderReceiver : BroadcastReceiver() {
                     .setCategory(NotificationCompat.CATEGORY_ALARM)
                     .setAutoCancel(true)
                     .setContentIntent(openIntent)
-
-                if (!isTest) {
-                    val completeIntent = PendingIntent.getBroadcast(
-                        appCtx,
-                        notifId + 1,
-                        Intent(appCtx, TaskReminderReceiver::class.java).apply {
-                            action = ACTION_COMPLETE_REMINDER
-                            putExtra(EXTRA_REMINDER_ID, reminderId)
-                        },
-                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                    )
-                    val snoozeIntent = PendingIntent.getBroadcast(
-                        appCtx,
-                        notifId + 2,
-                        Intent(appCtx, TaskReminderReceiver::class.java).apply {
-                            action = ACTION_SNOOZE_REMINDER
-                            putExtra(EXTRA_REMINDER_ID, reminderId)
-                        },
-                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                    )
-                    builder.addAction(0, "已完成", completeIntent)
-                    builder.addAction(0, "10分钟后再提醒", snoozeIntent)
-                }
+                    .addAction(0, "已完成", completeIntent)
+                    .addAction(0, "稍后提醒", snoozeIntent)
 
                 runCatching {
                     appCtx.getSystemService(NotificationManager::class.java)?.notify(notifId, builder.build())
@@ -165,7 +161,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
                     message = body,
                     accentEmoji = "🗓️",
                     onAcknowledge = {
-                        if (reminderId > 0L && !isTest) {
+                        if (reminderId > 0L) {
                             CalendarScheduleRepository.getInstance(appCtx).setTaskCompleted(reminderId, true)
                         }
                         cancelNotification(appCtx, reminderId)
@@ -179,9 +175,9 @@ class TaskReminderReceiver : BroadcastReceiver() {
     }
 
     private fun cancelNotification(appCtx: Context, reminderId: Long) {
-        runCatching {
-            appCtx.getSystemService(NotificationManager::class.java)?.cancel(notifIdFor(reminderId))
-        }
+        val nm = appCtx.getSystemService(NotificationManager::class.java) ?: return
+        runCatching { nm.cancel(notifIdFor(reminderId)) }
+        runCatching { nm.cancel(TaskAlarmService.notifIdFor(reminderId)) }
     }
 
     private fun notifIdFor(reminderId: Long): Int = 4000 + ((reminderId and 0x7FFF).toInt())

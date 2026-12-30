@@ -10,10 +10,14 @@ import android.provider.CalendarContract
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.calmbuds.model.AddReminderResult
+import com.example.calmbuds.model.AlarmRepeatMode
+import com.example.calmbuds.model.AlarmVibrationMode
 import com.example.calmbuds.model.CalendarEventItem
 import com.example.calmbuds.model.CalendarScheduleUiState
 import com.example.calmbuds.model.UserTaskReminder
+import com.example.calmbuds.model.computeNextAlarmEpochMs
 import com.example.calmbuds.service.TaskReminderScheduler
+import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -47,13 +51,13 @@ class CalendarScheduleRepository private constructor(context: Context) {
             taskReminders = loadRemindersLocked(),
             defaultAlarmRingtoneUri = prefs.getString(KEY_DEFAULT_ALARM_URI, null),
             defaultAlarmRingtoneTitle = prefs.getString(KEY_DEFAULT_ALARM_TITLE, null)
-                ?.takeIf { it.isNotBlank() } ?: "系统默认闹铃"
+                ?.takeIf { it.isNotBlank() } ?: "默认铃声"
         )
     )
     val state: StateFlow<CalendarScheduleUiState> = _state.asStateFlow()
 
     fun setDefaultAlarmRingtone(uri: String?, title: String) {
-        val cleanTitle = title.ifBlank { "系统默认闹铃" }
+        val cleanTitle = title.ifBlank { "默认铃声" }
         prefs.edit().apply {
             if (uri.isNullOrBlank()) remove(KEY_DEFAULT_ALARM_URI) else putString(KEY_DEFAULT_ALARM_URI, uri)
             putString(KEY_DEFAULT_ALARM_TITLE, cleanTitle)
@@ -109,14 +113,25 @@ class CalendarScheduleRepository private constructor(context: Context) {
         syncToSystemCalendar: Boolean,
         isAlarm: Boolean = false,
         ringtoneUri: String? = null,
-        ringtoneTitle: String? = null
+        ringtoneTitle: String? = null,
+        repeatMode: AlarmRepeatMode = AlarmRepeatMode.ONCE,
+        customDaysMask: Int = 0,
+        targetSecond: Int = 0,
+        vibrationMode: AlarmVibrationMode = AlarmVibrationMode.DEFAULT,
+        snoozeEnabled: Boolean = true,
+        snoozeIntervalMin: Int = 5,
+        snoozeMaxCount: Int = 3
     ): AddReminderResult {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return AddReminderResult(saved = false, syncError = "标题为空")
         val safeBefore = remindBeforeMinutes.coerceIn(0, 180)
         val now = System.currentTimeMillis()
-        val effectiveEventMs = if (eventTimeMs <= now + 5_000L) now + 60_000L else eventTimeMs
-        val triggerAtMs = (effectiveEventMs - safeBefore * 60_000L).coerceAtLeast(now + 5_000L)
+        val effectiveEventMs = if (eventTimeMs <= now + 1_000L) now + 60_000L else eventTimeMs
+        val triggerAtMs = if (isAlarm) {
+            effectiveEventMs
+        } else {
+            (effectiveEventMs - safeBefore * 60_000L).coerceAtLeast(now + 1_000L)
+        }
 
         var syncedEventId: Long? = null
         var syncedCalName: String? = null
@@ -151,7 +166,16 @@ class CalendarScheduleRepository private constructor(context: Context) {
             createdAtMs = id,
             isAlarm = isAlarm,
             ringtoneUri = ringtoneUri?.takeIf { it.isNotBlank() },
-            ringtoneTitle = ringtoneTitle?.takeIf { it.isNotBlank() }
+            ringtoneTitle = ringtoneTitle?.takeIf { it.isNotBlank() },
+            repeatMode = repeatMode,
+            customDaysMask = customDaysMask and 0x7F,
+            targetSecond = targetSecond.coerceIn(0, 59),
+            vibrationMode = vibrationMode,
+            snoozeEnabled = snoozeEnabled,
+            snoozeIntervalMin = snoozeIntervalMin.coerceIn(1, 60),
+            snoozeMaxCount = snoozeMaxCount.coerceIn(1, 20),
+            snoozeUsedCount = 0,
+            isEnabled = true
         )
 
         val updated = synchronized(lock) {
@@ -217,7 +241,7 @@ class CalendarScheduleRepository private constructor(context: Context) {
             var matched: UserTaskReminder? = null
             val list = loadRemindersLocked().map { r ->
                 if (r.id == id) {
-                    val next = r.copy(isCompleted = completed)
+                    val next = r.copy(isCompleted = completed, isEnabled = !completed, snoozeUsedCount = 0)
                     matched = next
                     next
                 } else {
@@ -236,13 +260,117 @@ class CalendarScheduleRepository private constructor(context: Context) {
         _state.update { it.copy(taskReminders = updated) }
     }
 
-    fun snoozeTaskReminder(id: Long, minutes: Int) {
-        val nextTrigger = System.currentTimeMillis() + minutes.coerceAtLeast(1) * 60_000L
+    fun setReminderEnabled(id: Long, enabled: Boolean) {
+        val now = System.currentTimeMillis()
+        val zone = ZoneId.systemDefault()
+        var target: UserTaskReminder? = null
+        val updated = synchronized(lock) {
+            val list = loadRemindersLocked().map { r ->
+                if (r.id == id) {
+                    val nextMs = if (enabled && r.triggerAtMs <= now + 1_000L) {
+                        val zdt = Instant.ofEpochMilli(r.eventTimeMs).atZone(zone)
+                        computeNextAlarmEpochMs(
+                            hour = zdt.hour,
+                            minute = zdt.minute,
+                            second = if (r.repeatMode == AlarmRepeatMode.FLASH_SALE) r.targetSecond else 0,
+                            repeatMode = r.repeatMode,
+                            customDaysMask = r.customDaysMask,
+                            nowMs = now
+                        )
+                    } else {
+                        r.triggerAtMs
+                    }
+                    val next = r.copy(
+                        isEnabled = enabled,
+                        isCompleted = !enabled && !isRepeating(r),
+                        triggerAtMs = nextMs,
+                        eventTimeMs = if (enabled && r.isAlarm) nextMs else r.eventTimeMs,
+                        snoozeUsedCount = if (enabled) 0 else r.snoozeUsedCount
+                    )
+                    target = next
+                    next
+                } else {
+                    r
+                }
+            }
+            val sorted = sortReminders(list)
+            saveRemindersLocked(sorted)
+            sorted
+        }
+        target?.let {
+            if (enabled) TaskReminderScheduler.schedule(appContext, it)
+            else TaskReminderScheduler.cancel(appContext, id)
+        }
+        _state.update { it.copy(taskReminders = updated) }
+    }
+
+    fun onAlarmDismissed(id: Long) {
+        val target = synchronized(lock) { loadRemindersLocked().firstOrNull { it.id == id } } ?: return
+        if (isRepeating(target)) {
+            rescheduleNextIfRepeating(id)
+        } else {
+            val updated = synchronized(lock) {
+                val list = loadRemindersLocked().map { r ->
+                    if (r.id == id) r.copy(isCompleted = true, isEnabled = false, snoozeUsedCount = 0) else r
+                }
+                val sorted = sortReminders(list)
+                saveRemindersLocked(sorted)
+                sorted
+            }
+            TaskReminderScheduler.cancel(appContext, id)
+            _state.update { it.copy(taskReminders = updated) }
+        }
+    }
+
+    fun rescheduleNextIfRepeating(id: Long) {
+        val now = System.currentTimeMillis()
+        val zone = ZoneId.systemDefault()
+        var nextItem: UserTaskReminder? = null
+        val updated = synchronized(lock) {
+            val list = loadRemindersLocked().map { r ->
+                if (r.id == id && isRepeating(r) && r.isEnabled) {
+                    val zdt = Instant.ofEpochMilli(r.eventTimeMs).atZone(zone)
+                    val nextMs = computeNextAlarmEpochMs(
+                        hour = zdt.hour,
+                        minute = zdt.minute,
+                        second = 0,
+                        repeatMode = r.repeatMode,
+                        customDaysMask = r.customDaysMask,
+                        nowMs = now + 60_000L
+                    )
+                    val next = r.copy(
+                        triggerAtMs = nextMs,
+                        eventTimeMs = nextMs,
+                        isCompleted = false,
+                        snoozeUsedCount = 0
+                    )
+                    nextItem = next
+                    next
+                } else {
+                    r
+                }
+            }
+            val sorted = sortReminders(list)
+            saveRemindersLocked(sorted)
+            sorted
+        }
+        nextItem?.let { TaskReminderScheduler.schedule(appContext, it) }
+        _state.update { it.copy(taskReminders = updated) }
+    }
+
+    fun snoozeTaskReminder(id: Long, fallbackMinutes: Int = 5) {
         var snoozed: UserTaskReminder? = null
         val updated = synchronized(lock) {
             val list = loadRemindersLocked().map { r ->
                 if (r.id == id) {
-                    val next = r.copy(triggerAtMs = nextTrigger, isCompleted = false)
+                    val mins = r.snoozeIntervalMin.takeIf { it > 0 } ?: fallbackMinutes.coerceAtLeast(1)
+                    val nextTrigger = System.currentTimeMillis() + mins * 60_000L
+                    val next = r.copy(
+                        triggerAtMs = nextTrigger,
+                        isCompleted = false,
+                        isEnabled = true,
+                        snoozeUsedCount = r.snoozeUsedCount + 1
+                    )
                     snoozed = next
                     next
                 } else {
@@ -256,6 +384,10 @@ class CalendarScheduleRepository private constructor(context: Context) {
         snoozed?.let { TaskReminderScheduler.schedule(appContext, it) }
         _state.update { it.copy(taskReminders = updated) }
     }
+
+    private fun isRepeating(r: UserTaskReminder): Boolean =
+        r.repeatMode == AlarmRepeatMode.WEEKDAYS ||
+            (r.repeatMode == AlarmRepeatMode.CUSTOM_DAYS && (r.customDaysMask and 0x7F) != 0)
 
     fun deleteTaskReminder(id: Long) {
         TaskReminderScheduler.cancel(appContext, id)
@@ -489,7 +621,18 @@ class CalendarScheduleRepository private constructor(context: Context) {
                         createdAtMs = o.optLong("createdAtMs", o.getLong("id")),
                         isAlarm = o.optBoolean("isAlarm", false),
                         ringtoneUri = if (o.isNull("ringtoneUri")) null else o.optString("ringtoneUri").takeIf { it.isNotBlank() },
-                        ringtoneTitle = if (o.isNull("ringtoneTitle")) null else o.optString("ringtoneTitle").takeIf { it.isNotBlank() }
+                        ringtoneTitle = if (o.isNull("ringtoneTitle")) null else o.optString("ringtoneTitle").takeIf { it.isNotBlank() },
+                        repeatMode = runCatching { AlarmRepeatMode.valueOf(o.optString("repeatMode", AlarmRepeatMode.ONCE.name)) }
+                            .getOrDefault(AlarmRepeatMode.ONCE),
+                        customDaysMask = o.optInt("customDaysMask", 0),
+                        targetSecond = o.optInt("targetSecond", 0).coerceIn(0, 59),
+                        vibrationMode = runCatching { AlarmVibrationMode.valueOf(o.optString("vibrationMode", AlarmVibrationMode.DEFAULT.name)) }
+                            .getOrDefault(AlarmVibrationMode.DEFAULT),
+                        snoozeEnabled = o.optBoolean("snoozeEnabled", true),
+                        snoozeIntervalMin = o.optInt("snoozeIntervalMin", 5).coerceIn(1, 60),
+                        snoozeMaxCount = o.optInt("snoozeMaxCount", 3).coerceIn(1, 20),
+                        snoozeUsedCount = o.optInt("snoozeUsedCount", 0).coerceAtLeast(0),
+                        isEnabled = o.optBoolean("isEnabled", !o.optBoolean("isCompleted", false))
                     )
                 )
             }
@@ -514,6 +657,15 @@ class CalendarScheduleRepository private constructor(context: Context) {
                     put("isAlarm", r.isAlarm)
                     if (!r.ringtoneUri.isNullOrBlank()) put("ringtoneUri", r.ringtoneUri)
                     if (!r.ringtoneTitle.isNullOrBlank()) put("ringtoneTitle", r.ringtoneTitle)
+                    put("repeatMode", r.repeatMode.name)
+                    put("customDaysMask", r.customDaysMask)
+                    put("targetSecond", r.targetSecond)
+                    put("vibrationMode", r.vibrationMode.name)
+                    put("snoozeEnabled", r.snoozeEnabled)
+                    put("snoozeIntervalMin", r.snoozeIntervalMin)
+                    put("snoozeMaxCount", r.snoozeMaxCount)
+                    put("snoozeUsedCount", r.snoozeUsedCount)
+                    put("isEnabled", r.isEnabled)
                 }
             )
         }
