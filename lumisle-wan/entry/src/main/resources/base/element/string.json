@@ -1,0 +1,9 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "设备信息实验室" },
+    { "name": "EntryAbility_desc", "value": "设备信息实验室" },
+    { "name": "EntryAbility_label", "value": "Lumisle" },
+    { "name": "permission_network_reason", "value": "读取网络状态用于设备信息展示" },
+    { "name": "permission_location_reason", "value": "读取定位信息用于设备信息展示" }
+  ]
+}

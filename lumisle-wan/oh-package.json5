@@ -1,0 +1,11 @@
+{
+  "modelVersion": "26.0.0",
+  "name": "lumisle-wan",
+  "version": "1.0.0",
+  "description": "设备信息实验室（wan 专属复刻）",
+  "main": "",
+  "author": "wan",
+  "license": "",
+  "dependencies": {},
+  "devDependencies": {}
+}
